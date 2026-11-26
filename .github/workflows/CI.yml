@@ -1,0 +1,19 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+    tags: ['*']
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ci:
+    uses: LingXiaoPlasma/.github/.github/workflows/ci-julia.yml@main
+    with:
+      julia-versions: '["1.11", "1"]'
+      os-list: '["ubuntu-latest", "macOS-latest", "windows-latest"]'
