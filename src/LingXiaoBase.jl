@@ -3,21 +3,30 @@
 
 Zero-solver foundation package defining shared abstract types, `CommonSolve` verbs,
 `TimerOutputs` helpers, status bitmasks (`Bit`), signed-distance geometry shapes,
-plasma unit normalization systems, and callback interfaces across the LingXiaoPlasma suite.
+plasma unit normalization systems, callback interfaces, execution/threading/FMA macros
+(`@optional_timeit`, `@_cpu_batch`, `@_fast_bcast!`, `@_fma`), backend staging hooks
+(`LingXiaoBaseKAExt` / `LingXiaoBaseCUDAExt`), and generic MPI / `SimulatedMPIComm`
+primitives (`LingXiaoBaseMPIExt`) across the LingXiaoPlasma suite.
 """
 module LingXiaoBase
 
 using CommonSolve: CommonSolve, init, solve, solve!, step!
+using FastBroadcast: FastBroadcast
 using LinearAlgebra: dot, norm
+using MuladdMacro: MuladdMacro
+using Polyester: Polyester
 using PrecompileTools: @compile_workload, @setup_workload
 using StaticArrays: SVector
-using TimerOutputs: TimerOutputs, TimerOutput, print_timer, reset_timer!
+using TimerOutputs: TimerOutputs, TimerOutput, @timeit, print_timer, reset_timer!
 
 include("interfaces.jl")
 include("bitflags.jl")
 include("geometry.jl")
 include("units.jl")
 include("callbacks.jl")
+include("execution.jl")
+include("backends.jl")
+include("distributed.jl")
 
 export init, solve, solve!, step!
 export AbstractPlasmaProblem, AbstractPlasmaSimulation, AbstractPlasmaGrid
@@ -36,6 +45,13 @@ export to_normalized_velocity, to_si_velocity, to_normalized_length, to_si_lengt
 export to_normalized_time, to_si_time, to_normalized_B, to_si_B
 export to_normalized_E, to_si_E, to_normalized_density, to_si_density
 export initialize_callback!, finalize_callback!
+export @optional_timeit, @_cpu_batch, @_fast_bcast!, @_fma, _host_array, _IN_CPU_BATCH
+export device_workspace, allocate_backend, pinned_buffer, stage_to_host!,
+    sync_backend, device_kind, cuda_backend
+export compute_process_dims, comm_rank, comm_size, comm_split, mpi_has_cuda, mpi_barrier,
+    global_reduce, global_reduce!, mpi_p2p_exchange!, mpi_waitall!,
+    SimulatedCluster, SimulatedMPIComm, SimulatedMPIRequest,
+    make_simulated_comms, run_simulated_ranks
 
 @setup_workload begin
     @compile_workload begin
@@ -65,6 +81,12 @@ export initialize_callback!, finalize_callback!
         _ = to_code(hu, 1.0, :length)
         mu = MhdUnits()
         _ = to_code(mu, 1.0, :length)
+        _ = device_kind(nothing)
+        _ = compute_process_dims(4, 2)
+        buf = zeros(Float64, 8)
+        @_cpu_batch for i in 1:8
+            buf[i] = Float64(i)
+        end
     end
 end
 

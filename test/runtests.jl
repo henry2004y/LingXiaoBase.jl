@@ -1,9 +1,24 @@
 using Test
 using Aqua
+using KernelAbstractions: CPU
 using LingXiaoBase
 using StaticArrays
 using TimerOutputs
 using Unitful
+
+function _inner_cpu_batch_helper!(out, i)
+    @_cpu_batch for j in 1:1
+        out[i] = Float64(i * j)
+    end
+    return nothing
+end
+
+function _fast_bcast_alloc_test!(dst, a, b)
+    @_fast_bcast!(dst, dst .= a .+ 2.0 .* b)
+    return @allocated begin
+        @_fast_bcast!(dst, dst .= a .+ 2.0 .* b)
+    end
+end
 
 @testset "LingXiaoBase.jl" begin
     @testset "Code Quality & Hygiene (Aqua.jl)" begin
@@ -174,5 +189,89 @@ using Unitful
         @test_throws ArgumentError PhysicalUnits(; L = 1.0)
         @test_throws ArgumentError to_code(us, :number_density, 5.0)
         @test to_code(us, :velocity, 0) == 0.0
+    end
+
+    @testset "Execution Macros & Host Staging" begin
+        to = TimerOutput()
+        @test @optional_timeit(nothing, "noop", 1 + 2) == 3
+        @test @optional_timeit(to, "work", 3 + 4) == 7
+        @test _host_array([1.0, 2.0]) == [1.0, 2.0]
+
+        @test (@_fma 1.5 * 2.0 + 0.5) == fma(1.5, 2.0, 0.5)
+        @test (@_fma 1.5 2.0 0.5) == fma(1.5, 2.0, 0.5)
+
+        out = zeros(Float64, 16)
+        @_cpu_batch for i in 1:16
+            _inner_cpu_batch_helper!(out, i)
+        end
+        @test out == collect(1.0:16.0)
+
+        dst = zeros(Float64, 64)
+        a = ones(Float64, 64)
+        b = fill(2.0, 64)
+        allocs = _fast_bcast_alloc_test!(dst, a, b)
+        @test dst == fill(5.0, 64)
+        @test allocs == 0
+    end
+
+    @testset "Backend Services (Nothing & KA CPU)" begin
+        for be in (nothing, CPU())
+            ws = device_workspace(be, Float64, 4, 5)
+            @test ws isa Matrix{Float64}
+            @test size(ws) == (4, 5)
+            @test all(iszero, ws)
+
+            ab = allocate_backend(be, Float32, 8)
+            @test eltype(ab) === Float32
+            @test length(ab) == 8
+
+            pin = pinned_buffer(be, Float64, 4, 5)
+            fill!(ws, 3.0)
+            stage_to_host!(pin, ws)
+            @test pin == fill(3.0, 4, 5)
+            @test sync_backend(be) === nothing
+            @test !isempty(device_kind(be))
+        end
+        @test_throws ErrorException cuda_backend()
+    end
+
+    @testset "Distributed Primitives & SimulatedMPIComm" begin
+        @test compute_process_dims(4, 2, (16, 16)) == (2, 2)
+        @test compute_process_dims(6, 3, (12, 12, 6)) == (2, 3, 1) || compute_process_dims(6, 3, (12, 12, 6)) == (3, 2, 1)
+        @test comm_rank(nothing) == 0
+        @test comm_size(nothing) == 1
+        @test mpi_has_cuda(nothing) == false
+        @test mpi_barrier(nothing) === nothing
+        @test global_reduce(7.0, nothing) == 7.0
+        @test global_reduce([1.0, 2.0], nothing) == [1.0, 2.0]
+        arr_noop = [1.0, 2.0]
+        @test global_reduce!(arr_noop, nothing) === arr_noop
+
+        comms = make_simulated_comms(4)
+        results = run_simulated_ranks(comms) do comm
+            rk = comm_rank(comm)
+            nr = comm_size(comm)
+            @assert nr == 4
+            mpi_barrier(comm)
+            s = global_reduce(Float64(rk + 1), +, comm)
+            sv = global_reduce(SVector(1.0, Float64(rk)), +, comm)
+            arr = [Float64(rk + 1), 1.0]
+            global_reduce!(arr, +, comm)
+            sub = comm_split(comm, rk < 2 ? 0 : -1, rk)
+            sub_size = sub === nothing ? 0 : comm_size(sub)
+            peer = mod(rk + 1, nr)
+            prev = mod(rk - 1, nr)
+            rbuf = [zeros(Float64, 2)]
+            mpi_p2p_exchange!([peer], [Float64[rk + 10, rk + 20]], [2], [prev], rbuf, [2], comm)
+            return (s, sv, copy(arr), sub_size, rbuf[1], prev)
+        end
+        for rk in 0:3
+            s, sv, arr, sub_size, recv_v, prev = results[rk + 1]
+            @test s == 10.0
+            @test sv == SVector(4.0, 6.0)
+            @test arr == [10.0, 4.0]
+            @test sub_size == (rk < 2 ? 2 : 0)
+            @test recv_v == Float64[prev + 10, prev + 20]
+        end
     end
 end

@@ -1,25 +1,40 @@
 name = "LingXiaoBase"
 uuid = "3b7e07d8-8b1b-46b8-9a97-da9cf6c28375"
-version = "0.2.0"
+version = "0.1.0"
 authors = ["Hongyang Zhou <hyzhou@umich.edu>"]
 
 [deps]
 CommonSolve = "38540f10-b2f7-11e9-35d8-d573e4eb0ff2"
+FastBroadcast = "7034ab61-46d4-4ed7-9d0f-46aef9175898"
 LinearAlgebra = "37e2e46d-f89d-539d-b4ee-838fcccc9c8e"
+MuladdMacro = "46d2c3a1-f734-5fdb-9937-b9b9aeba4221"
+Polyester = "f517fe37-dbe3-4b94-8317-1923a5111588"
 PrecompileTools = "aea7be01-6a6a-4083-8856-8a6e6704d82a"
 StaticArrays = "90137ffa-7385-5640-81b9-e52037218182"
 TimerOutputs = "a759f4b9-e2f1-59dc-863e-4aeb61b1ea8f"
 
 [weakdeps]
+CUDA = "052768ef-5323-5732-b1bb-66c8b64840ba"
+KernelAbstractions = "63c18a36-062a-441e-b654-da1e3ab1ce7c"
+MPI = "da04e1cc-30fd-572f-bb4f-1f8673147195"
 Unitful = "1986cc42-f94f-5a68-af5c-568840ba703d"
 
 [extensions]
+LingXiaoBaseCUDAExt = "CUDA"
+LingXiaoBaseKAExt = "KernelAbstractions"
+LingXiaoBaseMPIExt = "MPI"
 LingXiaoBaseUnitfulExt = "Unitful"
 
 [compat]
 Aqua = "0.8"
+CUDA = "5, 6"
 CommonSolve = "0.2"
+FastBroadcast = "1"
+KernelAbstractions = "0.9, 0.10"
 LinearAlgebra = "1"
+MPI = "0.20"
+MuladdMacro = "0.2"
+Polyester = "0.7"
 PrecompileTools = "1.3"
 StaticArrays = "1"
 TimerOutputs = "0.5, 1"
@@ -28,8 +43,9 @@ julia = "1.11"
 
 [extras]
 Aqua = "4c88cf16-eb10-579e-8560-4a9242c79595"
+KernelAbstractions = "63c18a36-062a-441e-b654-da1e3ab1ce7c"
 Test = "8dfed614-e22c-5e08-85e1-65c5234f0b40"
 Unitful = "1986cc42-f94f-5a68-af5c-568840ba703d"
 
 [targets]
-test = ["Test", "Aqua", "Unitful"]
+test = ["Test", "Aqua", "KernelAbstractions", "Unitful"]
