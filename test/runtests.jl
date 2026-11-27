@@ -3,6 +3,7 @@ using Aqua
 using LingXiaoBase
 using StaticArrays
 using TimerOutputs
+using Unitful
 
 @testset "LingXiaoBase.jl" begin
     @testset "Code Quality & Hygiene (Aqua.jl)" begin
@@ -83,7 +84,7 @@ using TimerOutputs
         @test Bit.is_fluid(m)
     end
 
-    @testset "AbstractGeoShape & AbstractCallback" begin
+    @testset "AbstractGeoShape & Concrete SDF Shapes" begin
         struct UnitSphere <: AbstractGeoShape end
         LingXiaoBase.signed_distance(::UnitSphere, x, y, z) = hypot(x, y, z) - 1.0
         sh = UnitSphere()
@@ -93,9 +94,85 @@ using TimerOutputs
         n = surface_normal(sh, 1.0, 0.0, 0.0)
         @test n ≈ SVector(1.0, 0.0, 0.0) atol = 1.0e-5
 
+        box = BoxShape((-1.0, -2.0, -3.0), (1.0, 2.0, 3.0))
+        @test box.lo == (-1.0, -2.0, -3.0)
+        @test box.hi == (1.0, 2.0, 3.0)
+        @test signed_distance(box, 0.0, 0.0, 0.0) ≈ -1.0
+        @test signed_distance(box, 2.0, 0.0, 0.0) ≈ 1.0
+        @test contains_point(box, 0.5, 1.5, 10.0, 2)
+        @test !contains_point(box, 0.5, 1.5, 10.0, 3)
+
+        sph = SphereShape(1.5)
+        @test signed_distance(sph, 2.5, 0.0, 0.0) ≈ 1.0
+        @test contains_point(sph, 1.0, 0.0, 10.0, 2)
+
+        shell = ShellShape(0.5, 1.5)
+        @test signed_distance(shell, 1.0, 0.0, 0.0) ≈ -0.5
+        @test !contains_point(shell, 0.2, 0.0, 0.0, 3)
+        @test contains_point(shell, 1.0, 0.0, 0.0, 3)
+
+        cyl = CylinderShape(1.0, 2.0)
+        @test signed_distance(cyl, 0.0, 0.0, 0.0) ≈ -1.0
+        @test signed_distance(cyl, 0.0, 0.0, 3.0) ≈ 1.0
+
+        ell = EllipsoidShape(2.0, 1.0, 1.0)
+        @test signed_distance(ell, 0.0, 0.0, 0.0) ≈ -1.0
+        @test !contains_point(ell, 2.5, 0.0, 0.0)
+
+        par = ParaboloidShape(SVector(1.0, 0.0, 0.0), 0.5)
+        @test signed_distance(par, 0.0, 0.0, 0.0) ≈ -1.0
+        @test signed_distance(par, 2.0, 0.0, 0.0) ≈ 1.0
+
+        u = UnionShape(SphereShape((-1.0, 0.0, 0.0), 0.5), SphereShape((1.0, 0.0, 0.0), 0.5))
+        @test contains_point(u, -1.0, 0.0, 0.0)
+        @test contains_point(u, 1.0, 0.0, 0.0)
+        @test !contains_point(u, 0.0, 0.0, 0.0)
+
+        cs = CustomSDFShape((x, y, z) -> x - 0.5)
+        @test contains_point(cs, 0.0, 0.0, 0.0)
+
+        @test (@allocated signed_distance(box, 1.5, 0.2, -0.3)) == 0
+        @test (@allocated signed_distance(sph, 1.5, 0.2, -0.3)) == 0
+        @test (@allocated signed_distance(shell, 1.5, 0.2, -0.3)) == 0
+        @test (@allocated contains_point(sph, 0.5, 0.2, 0.0, 2)) == 0
+    end
+
+    @testset "AbstractCallback" begin
         struct NoOpCb <: AbstractCallback end
         cb = NoOpCb()
         @test initialize_callback!(cb, nothing) === nothing
         @test finalize_callback!(cb, nothing) === nothing
+    end
+
+    @testset "Plasma Unit Systems & Unitful Extension" begin
+        nu = NormalizedUnits()
+        @test to_code(nu, :number_density, 2.5) == 2.5
+        @test to_code(nu, 2.5, :length) == 2.5
+        @test to_physical(nu, 2.5, :velocity) == 2.5
+        @test_throws ArgumentError to_code(nu, :number_density, 5.0u"cm^-3")
+        @test_throws ArgumentError to_code(nu, 1.0u"m", :length)
+        @test_throws ArgumentError to_physical(nu, :length, 1.0)
+
+        hu = HybridUnits(; B0 = 5.0e-9, n0 = 1.0e7)
+        @test to_normalized_B(5.0e-9, hu) ≈ 1.0
+        @test to_si_B(1.0, hu) ≈ 5.0e-9
+        @test to_code(hu, hu.di, :length) ≈ 1.0
+        @test to_physical(hu, 1.0, :velocity) ≈ hu.vA
+
+        pu_mhd = PlanetaryMhdUnits(; R_planet = 6371.0u"km", n_ref = 1.0u"cm^-3", U_ref = 100.0u"km/s")
+        @test to_code(pu_mhd, 6371.0u"km", :length) ≈ 1.0 rtol = 1.0e-12
+        @test to_code(pu_mhd, 100.0u"km/s", :velocity) ≈ 1.0 rtol = 1.0e-12
+        b_code = to_code(pu_mhd, 5.0u"nT", :magnetic)
+        @test to_physical(pu_mhd, b_code, :magnetic) ≈ 5.0e-9 rtol = 1.0e-12
+
+        us = PlanetaryUnits(3389.5u"km"; c = 1.0e4u"km/s")
+        @test code_speed_of_light(us) == 1.0
+        @test @inferred(to_code(us, :length, 1.0u"km")) ≈ 1.0 / 3389.5
+        @test to_physical(us, :length, 1.0, u"km") ≈ 3389.5u"km" rtol = 1.0e-12
+        @test to_code(us, :temperature, 1.0u"eV") ≈ to_code(us, :temperature, 11604.518u"K") rtol = 1.0e-6
+        @test to_physical(us, :temperature, to_code(us, :temperature, 2.0u"eV"), u"eV") ≈ 2.0u"eV" rtol = 1.0e-12
+        @test_throws ArgumentError PhysicalUnits(; L = 1.0)
+        @test_throws ArgumentError to_code(us, :number_density, 5.0)
+        @test to_code(us, :velocity, 0) == 0.0
     end
 end

@@ -2,12 +2,13 @@
     LingXiaoBase
 
 Zero-solver foundation package defining shared abstract types, `CommonSolve` verbs,
-`TimerOutputs` helpers, status bitmasks (`Bit`), signed-distance geometry traits, and
-callback interfaces across the LingXiaoPlasma suite.
+`TimerOutputs` helpers, status bitmasks (`Bit`), signed-distance geometry shapes,
+plasma unit normalization systems, and callback interfaces across the LingXiaoPlasma suite.
 """
 module LingXiaoBase
 
 using CommonSolve: CommonSolve, init, solve, solve!, step!
+using LinearAlgebra: dot, norm
 using PrecompileTools: @compile_workload, @setup_workload
 using StaticArrays: SVector
 using TimerOutputs: TimerOutputs, TimerOutput, print_timer, reset_timer!
@@ -15,16 +16,25 @@ using TimerOutputs: TimerOutputs, TimerOutput, print_timer, reset_timer!
 include("interfaces.jl")
 include("bitflags.jl")
 include("geometry.jl")
+include("units.jl")
 include("callbacks.jl")
 
 export init, solve, solve!, step!
 export AbstractPlasmaProblem, AbstractPlasmaSimulation, AbstractPlasmaGrid
-export AbstractPlasmaUnits, AbstractPlasmaSpecies, AbstractObstacle, AbstractGeoShape
+export AbstractPlasmaUnits, AbstractUnitSystem, AbstractPlasmaSpecies, AbstractObstacle, AbstractGeoShape
 export AbstractCallback, AbstractTimedObject
 export simulation_time, simulation_step, grid, units
 export timer, reset_timer!, print_timer
 export Bit
 export signed_distance, contains_point, surface_normal
+export BoxShape, SphereShape, CylinderShape, EllipsoidShape, ShellShape
+export ParaboloidShape, CustomSDFShape, UnionShape
+export NormalizedUnits, HybridUnits, MhdUnits, PlanetaryMhdUnits
+export PhysicalUnits, PICUnits, PlanetaryUnits
+export QUANTITY_KINDS, to_code, to_physical, code_speed_of_light, si2no_factors
+export to_normalized_velocity, to_si_velocity, to_normalized_length, to_si_length
+export to_normalized_time, to_si_time, to_normalized_B, to_si_B
+export to_normalized_E, to_si_E, to_normalized_density, to_si_density
 export initialize_callback!, finalize_callback!
 
 @setup_workload begin
@@ -39,6 +49,22 @@ export initialize_callback!, finalize_callback!
         _ = Bit.clear_bit(Bit.SOLID | Bit.BOUNDARY, Bit.SOLID)
         to = TimerOutput()
         reset_timer!(to)
+        for sh in (
+                BoxShape((-1.0, -1.0, -1.0), (1.0, 1.0, 1.0)),
+                SphereShape((0.0, 0.0, 0.0), 1.0),
+                ShellShape((0.0, 0.0, 0.0), 0.5, 1.0),
+                CylinderShape(1.0, 1.0),
+                EllipsoidShape(1.0, 0.8, 0.9),
+            )
+            _ = signed_distance(sh, 1.5, 0.2, -0.3)
+            _ = contains_point(sh, 0.1, 0.1, 0.1)
+        end
+        nu = NormalizedUnits()
+        _ = to_code(nu, :length, 1.0)
+        hu = HybridUnits()
+        _ = to_code(hu, 1.0, :length)
+        mu = MhdUnits()
+        _ = to_code(mu, 1.0, :length)
     end
 end
 
