@@ -35,9 +35,9 @@ export AbstractCallback, AbstractTimedObject
 export simulation_time, simulation_step, grid, units
 export timer, reset_timer!, print_timer
 export Bit
-export signed_distance, contains_point, surface_normal
+export signed_distance, contains_point, surface_normal, bounding_box, in_expanded_buffer, geo_shape
 export BoxShape, SphereShape, CylinderShape, EllipsoidShape, ShellShape
-export ParaboloidShape, CustomSDFShape, UnionShape
+export ParaboloidShape, CustomSDFShape, UnionShape, IntersectionShape, DifferenceShape, ComplementShape
 export NormalizedUnits, HybridUnits, MhdUnits, PlanetaryMhdUnits
 export PhysicalUnits, PICUnits, PlanetaryUnits
 export QUANTITY_KINDS, to_code, to_physical, code_speed_of_light, si2no_factors
@@ -74,6 +74,10 @@ export compute_process_dims, comm_rank, comm_size, comm_split, mpi_has_cuda, mpi
             )
             _ = signed_distance(sh, 1.5, 0.2, -0.3)
             _ = contains_point(sh, 0.1, 0.1, 0.1)
+            _ = contains_point(sh, 0.1, 0.1, 0.1, 2)
+            _ = surface_normal(sh, 1.5, 0.2, -0.3)
+            _ = bounding_box(sh)
+            _ = in_expanded_buffer(sh, 1.1, 0.2, 0.0, 0.25, 2)
         end
         nu = NormalizedUnits()
         _ = to_code(nu, :length, 1.0)

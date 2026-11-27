@@ -137,19 +137,108 @@ end
         par = ParaboloidShape(SVector(1.0, 0.0, 0.0), 0.5)
         @test signed_distance(par, 0.0, 0.0, 0.0) ≈ -1.0
         @test signed_distance(par, 2.0, 0.0, 0.0) ≈ 1.0
+        @test bounding_box(par) === nothing
+
+        par_cap = ParaboloidShape((0.0, 0.0, 0.0), (1.0, 0.0, 0.0), 1.0, 1.0, 4.0)
+        @test contains_point(par_cap, 2.0, 0.5, 0.0, 3)
+        @test !contains_point(par_cap, -0.5, 0.0, 0.0, 3)
+        @test !contains_point(par_cap, 4.5, 0.0, 0.0, 3)
+        bb_par = bounding_box(par_cap)
+        @test bb_par !== nothing
+        @test bb_par[1][1] ≈ 0.0 && bb_par[2][1] ≈ 4.0
+        @test bb_par[1][2] ≈ -2.0 && bb_par[2][2] ≈ 2.0
+
+        cyl_inf = CylinderShape((0.0, 0.0, 0.0), 1.0; axis = :y)
+        @test contains_point(cyl_inf, 0.5, 100.0, 0.0)
+        @test !contains_point(cyl_inf, 1.5, 0.0, 0.0)
+        @test bounding_box(cyl_inf) === nothing
+        @test surface_normal(cyl_inf, 2.0, 5.0, 0.0) ≈ SVector(1.0, 0.0, 0.0)
+
+        # Rotated cylinder bounding box & analytical normals
+        cyl_rot = CylinderShape(SVector(1.0, -1.0, 0.5), 1.0, 2.0; axis = SVector(1.0, 1.0, 0.0))
+        bb_rot = bounding_box(cyl_rot)
+        @test bb_rot !== nothing
+        @test bb_rot[1] ≈ SVector(1.0 - 3 / sqrt(2), -1.0 - 3 / sqrt(2), -0.5)
+        @test bb_rot[2] ≈ SVector(1.0 + 3 / sqrt(2), -1.0 + 3 / sqrt(2), 1.5)
 
         u = UnionShape(SphereShape((-1.0, 0.0, 0.0), 0.5), SphereShape((1.0, 0.0, 0.0), 0.5))
         @test contains_point(u, -1.0, 0.0, 0.0)
         @test contains_point(u, 1.0, 0.0, 0.0)
         @test !contains_point(u, 0.0, 0.0, 0.0)
+        @test contains_point(u, -1.0, 0.0, 10.0, 2)
+        @test bounding_box(u) == (SVector(-1.5, -0.5, -0.5), SVector(1.5, 0.5, 0.5))
+
+        inter = IntersectionShape(BoxShape((-1.0, -1.0, -1.0), (1.0, 1.0, 1.0)), SphereShape(1.2))
+        @test contains_point(inter, 0.5, 0.5, 0.5, 3)
+        @test !contains_point(inter, 0.9, 0.9, 0.9, 3)
+        @test bounding_box(inter) == (SVector(-1.0, -1.0, -1.0), SVector(1.0, 1.0, 1.0))
+
+        diff_sh = DifferenceShape(SphereShape(1.5), SphereShape(0.5))
+        @test !contains_point(diff_sh, 0.0, 0.0, 0.0)
+        @test contains_point(diff_sh, 1.0, 0.0, 0.0)
+        @test surface_normal(diff_sh, 0.3, 0.0, 0.0) ≈ SVector(-1.0, 0.0, 0.0)
+        @test bounding_box(diff_sh) == (SVector(-1.5, -1.5, -1.5), SVector(1.5, 1.5, 1.5))
+
+        comp = ComplementShape(SphereShape(1.0))
+        @test signed_distance(comp, 0.0, 0.0, 0.0) ≈ 1.0
+        @test surface_normal(comp, 2.0, 0.0, 0.0) ≈ SVector(-1.0, 0.0, 0.0)
+        @test bounding_box(comp) === nothing
 
         cs = CustomSDFShape((x, y, z) -> x - 0.5)
         @test contains_point(cs, 0.0, 0.0, 0.0)
+        @test contains_point(cs, 0.0, 0.0, 10.0, 2)
+        @test in_expanded_buffer(box, 1.2, 0.0, 10.0, 0.3, 2)
+        @test !in_expanded_buffer(box, 1.4, 0.0, 0.0, 0.3, 3)
+        @test in_expanded_buffer(sph, 1.7, 0.0, 10.0, 0.3, 2)
+        @test in_expanded_buffer(cyl, 1.2, 0.0, 0.0, 0.3, 3)
 
-        @test (@allocated signed_distance(box, 1.5, 0.2, -0.3)) == 0
-        @test (@allocated signed_distance(sph, 1.5, 0.2, -0.3)) == 0
-        @test (@allocated signed_distance(shell, 1.5, 0.2, -0.3)) == 0
-        @test (@allocated contains_point(sph, 0.5, 0.2, 0.0, 2)) == 0
+        # Verify analytical normals match high-precision central FD across Float64 and Float32
+        fd_normal(sh, x, y, z; h = 1.0e-6) = begin
+            gx = (signed_distance(sh, x + h, y, z) - signed_distance(sh, x - h, y, z)) / (2h)
+            gy = (signed_distance(sh, x, y + h, z) - signed_distance(sh, x, y - h, z)) / (2h)
+            gz = (signed_distance(sh, x, y, z + h) - signed_distance(sh, x, y, z - h)) / (2h)
+            v = SVector(gx, gy, gz)
+            v / hypot(v[1], v[2], v[3])
+        end
+        for (sh, pt) in (
+                (box, (1.5, 2.5, 0.5)),
+                (box, (0.2, 1.8, 0.1)),
+                (sph, (1.2, -0.7, 0.4)),
+                (shell, (0.6, 0.1, 0.0)),
+                (shell, (1.8, -0.4, 0.3)),
+                (cyl, (1.4, 0.3, 2.5)),
+                (cyl, (0.3, 0.2, 2.5)),
+                (cyl_rot, (2.2, 0.3, 0.9)),
+                (par, (1.5, 0.8, -0.4)),
+                (par_cap, (4.3, 0.4, -0.3)),
+                (u, (-1.6, 0.2, 0.1)),
+            )
+            @test surface_normal(sh, pt...) ≈ fd_normal(sh, pt...) atol = 1.0e-7
+        end
+        # Ellipsoid normal is perpendicular to the level set F(x)=const
+        ell_n = surface_normal(ell, 2.0, 0.5, -0.3)
+        @test hypot(ell_n[1], ell_n[2], ell_n[3]) ≈ 1.0
+        ell_g = SVector(2.0 / 4.0, 0.5, -0.3)
+        @test ell_n ≈ ell_g / hypot(ell_g[1], ell_g[2], ell_g[3])
+        @test surface_normal(ell, 0.0, 0.0, 0.0) == SVector(1.0, 0.0, 0.0)
+
+        # Float32 precision-aware checks
+        sph32 = SphereShape{Float32}(SVector{3, Float32}(0, 0, 0), 1.5f0)
+        box32 = BoxShape{Float32}(SVector{3, Float32}(0, 0, 0), SVector{3, Float32}(1, 2, 3))
+        ell32 = EllipsoidShape(2.0f0, 1.0f0, 1.0f0)
+        @test surface_normal(sph32, 2.0f0, 0.0f0, 0.0f0) === SVector{3, Float32}(1.0f0, 0.0f0, 0.0f0)
+        @test surface_normal(box32, 2.0f0, 0.5f0, 0.0f0) === SVector{3, Float32}(1.0f0, 0.0f0, 0.0f0)
+        @test eltype(surface_normal(ell32, 2.0f0, 0.5f0, 0.0f0)) === Float32
+
+        # Zero allocations for all isbits operations
+        for sh in (box, sph, shell, cyl, ell, par_cap, u, inter, diff_sh)
+            @test (@allocated signed_distance(sh, 1.5, 0.2, -0.3)) == 0
+            @test (@allocated contains_point(sh, 0.5, 0.2, 0.0, 2)) == 0
+            @test (@allocated surface_normal(sh, 1.5, 0.2, -0.3)) == 0
+            @test (@allocated bounding_box(sh)) == 0
+        end
+        @test (@allocated in_expanded_buffer(box, 1.1, 0.2, 0.0, 0.25, 2)) == 0
+        @test (@allocated in_expanded_buffer(sph, 1.1, 0.2, 0.0, 0.25, 2)) == 0
     end
 
     @testset "AbstractCallback" begin
