@@ -29,7 +29,10 @@ include("backends.jl")
 include("distributed.jl")
 
 export init, solve, solve!, step!
-export AbstractPlasmaProblem, AbstractPlasmaSimulation, AbstractPlasmaGrid
+export AbstractPlasmaProblem, AbstractPlasmaSimulation, AbstractPlasmaGrid, AbstractAMReXGrid
+export amr_core, ndim_spatial, is_fake_1d, is_fake_2d, register_refine_shape!
+export cell_volume, inv_cell_volume, total_spatial_cells
+export update_cell_status!, update_node_status!, mark_refined_cells!, rebuild_status_masks!
 export AbstractPlasmaUnits, AbstractUnitSystem, AbstractPlasmaSpecies, AbstractObstacle, AbstractGeoShape
 export AbstractCallback, AbstractTimedObject
 export simulation_time, simulation_step, grid, units

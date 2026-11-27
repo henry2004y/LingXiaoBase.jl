@@ -1,4 +1,5 @@
 using Test
+using AMReX: AMReX
 using Aqua
 using KernelAbstractions: CPU
 using LingXiaoBase
@@ -361,6 +362,82 @@ end
             @test arr == [10.0, 4.0]
             @test sub_size == (rk < 2 ? 2 : 0)
             @test recv_v == Float64[prev + 10, prev + 20]
+        end
+    end
+
+    @testset "AMReX Extension (LingXiaoBaseAMReXExt)" begin
+        struct _TestAMReXGrid{ND} <: AbstractAMReXGrid{ND}
+            amr::AMReX.JlAmrCoreAllocated
+            geoms::Vector{AMReX.JlGeometryAllocated}
+        end
+
+        AMReX.ensure_amrex_init()
+        try
+            amr = AMReX.build_amrcore(
+                (16, 16, 1), (-4.0, -4.0, 0.0), (4.0, 4.0, 1.0);
+                is_periodic = (true, false, true),
+                max_level = 1,
+                init = false,
+            )
+            register_refine_shape!(amr, BoxShape((-1.0, -1.0, 0.0), (1.0, 1.0, 1.0)))
+            AMReX.init_from_scratch!(amr, 0.0)
+            g = _TestAMReXGrid{2}(amr, AMReX.cache_level_geometries(amr))
+
+            @test ndim_spatial(g) == 2
+            @test !is_fake_1d(g) && is_fake_2d(g)
+            @test AMReX.n_levels(g) == 2
+            @test AMReX.max_level(g) == 1
+            @test cell_volume(g, 0) ≈ 0.25
+            @test inv_cell_volume(g, 0) ≈ 4.0
+            @test total_spatial_cells(g, 0) == 256
+
+            cs0 = AMReX.allocate_cell_imf(g, 0, 1, 1)
+            cs1 = AMReX.allocate_cell_imf(g, 1, 1, 1)
+            update_cell_status!(
+                cs0, AMReX.geometry(g, 0), (true, false, true);
+                is_fake_2d = true, mark_edges_and_new = true,
+            )
+            update_cell_status!(
+                cs1, AMReX.geometry(g, 1), (true, false, true);
+                is_fake_2d = true, use_body = true,
+                body_center = (0.0, 0.0, 0.5), body_radius = 1.0,
+                mark_edges_and_new = true,
+            )
+            mark_refined_cells!([cs0, cs1], g; mark_neighbours = true)
+
+            n_ref = 0
+            AMReX.each_fab(cs0) do _, vbx, arr
+                rx, ry, rz = AMReX.bounds(vbx)
+                for k in rz, j in ry, i in rx
+                    Bit.is_refined(arr[i, j, k, 1]) && (n_ref += 1)
+                end
+            end
+            @test n_ref > 0
+
+            ns0 = AMReX.allocate_node_imf(g, 0, 1, 1)
+            update_node_status!(ns0, AMReX.geometry(g, 0), (true, false, true); is_fake_2d = true)
+            n_owned = 0
+            AMReX.each_fab(ns0) do _, vbx, arr
+                rx, ry, rz = AMReX.bounds(vbx)
+                for k in rz, j in ry, i in rx
+                    Bit.is_owner(arr[i, j, k, 1]) && (n_owned += 1)
+                end
+            end
+            @test n_owned == 16 * 17
+
+            pool = AMReX.ScratchMultiFabPool()
+            AMReX.with_scratch_mf!(pool, g, 0, 1, 0; init_val = 3.0) do mf
+                @test AMReX.max_val(mf, 0, 0) ≈ 3.0
+            end
+            mktempdir() do tmp
+                mf0 = AMReX.allocate_cell_mf(g, 0, 1, 0; init_val = 1.0)
+                plt = joinpath(tmp, "plt_ext")
+                AMReX.write_plotfile(plt, [mf0], g; varnames = ["phi"], time = 0.0, step = 0)
+                @test isfile(joinpath(plt, "Header"))
+            end
+        finally
+            GC.gc()
+            AMReX.amrex_initialized() && AMReX.amrex_finalize()
         end
     end
 end
