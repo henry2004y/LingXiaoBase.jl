@@ -151,6 +151,68 @@ Abstract supertype for diagnostic, visualization, and checkpoint callbacks invok
 abstract type AbstractCallback end
 
 """
+    AbstractCoupledSimulation <: AbstractPlasmaSimulation
+
+Abstract supertype for multi-solver coupled plasma simulations coordinating a primary
+(e.g. fluid/MHD) and secondary (e.g. kinetic/PIC/Vlasov) solver on a shared grid hierarchy.
+"""
+abstract type AbstractCoupledSimulation <: AbstractPlasmaSimulation end
+
+"""
+    primary_solver(sim::AbstractCoupledSimulation)
+
+Return the primary (background/fluid) sub-solver of `sim`.
+"""
+function primary_solver end
+
+"""
+    secondary_solver(sim::AbstractCoupledSimulation)
+
+Return the secondary (embedded/kinetic) sub-solver of `sim`.
+"""
+function secondary_solver end
+
+"""
+    mark_region_bits!(cs, geom, shapes; buffer_width=0.0, ndim=3, active_bit=Bit.iPicActive_, buffer_bit=Bit.iPicBuffer_)
+    mark_region_bits!(cell_status, grid, shapes; buffer_width=0.0, ndim=..., active_bit=Bit.iPicActive_, buffer_bit=Bit.iPicBuffer_)
+
+Mark active (`active_bit`) and optional expanded-buffer (`buffer_bit`) flags on cell-status
+bitmask arrays for one or more `AbstractGeoShape` regions.
+"""
+function mark_region_bits! end
+
+"""
+    sync_region_bits!(dst, src, geom; mask=(Int32(1) << Bit.iPicActive_) | (Int32(1) << Bit.iPicBuffer_))
+    sync_region_bits!(dst_levels, src_levels, grid; mask=...)
+
+Copy the bitmask slice `mask` from `src` into `dst` (preserving all other bits in `dst`)
+and synchronize ghost cells.
+"""
+function sync_region_bits! end
+
+"""
+    couple!(sim::AbstractCoupledSimulation, direction::Symbol = :both; kwargs...)
+
+Synchronize coupled state fields or moments between sub-solvers of `sim`.
+"""
+function couple! end
+
+"""
+    regrid_coupled!(sim::AbstractCoupledSimulation, time::Real = simulation_time(sim))
+
+Regrid a shared AMR hierarchy consistently across all sub-solvers of `sim`.
+"""
+function regrid_coupled! end
+
+"""
+    reallocate_fields!(sim)
+
+Reallocate a solver's grid-dependent field arrays or `MultiFab`s after an external or
+shared AMR regrid of its underlying grid.
+"""
+function reallocate_fields! end
+
+"""
     AbstractTimedObject
 
 Mixin supertype for solver objects carrying a `TimerOutput` field named `timer`.
@@ -177,6 +239,7 @@ Return the current integer time-step counter of `sim`.
 Return the underlying spatial or AMR grid object of `sim`.
 """
 @inline grid(sim::AbstractPlasmaSimulation) = sim.grid
+@inline grid(sim::AbstractCoupledSimulation) = grid(primary_solver(sim))
 
 """
     units(sim::AbstractPlasmaSimulation)
@@ -184,13 +247,16 @@ Return the underlying spatial or AMR grid object of `sim`.
 Return the unit/normalization system associated with `sim`.
 """
 @inline units(sim::AbstractPlasmaSimulation) = sim.units
+@inline units(sim::AbstractCoupledSimulation) = units(primary_solver(sim))
 
 """
     timer(obj::AbstractTimedObject) -> TimerOutput
+    timer(sim::AbstractCoupledSimulation) -> TimerOutput
 
-Return the `TimerOutput` profiler attached to `obj`.
+Return the `TimerOutput` profiler attached to `obj` or `sim`.
 """
 @inline timer(obj::AbstractTimedObject)::TimerOutput = obj.timer
+@inline timer(sim::AbstractCoupledSimulation)::TimerOutput = sim.timer
 
 """
     reset_timer!(obj::AbstractTimedObject)

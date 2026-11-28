@@ -591,6 +591,46 @@ _const_mortar_int(::Type{FT}) where {FT} = gll_mortar(4, FT)
             end
             @test n_owned == 16 * 17
 
+            # mark_region_bits! & sync_region_bits!
+            tup_shapes = (BoxShape((-1.0, -1.0, 0.0), (1.0, 1.0, 1.0)), SphereShape((2.0, 2.0, 0.5), 0.75))
+            vec_shapes = AbstractGeoShape[tup_shapes[1], tup_shapes[2]]
+            cs_vec = [AMReX.allocate_cell_imf(g, 0, 1, 1), AMReX.allocate_cell_imf(g, 1, 1, 1)]
+            for l in 0:1
+                update_cell_status!(cs_vec[l + 1], AMReX.geometry(g, l), (true, false, true); is_fake_2d = true)
+            end
+            cs_tup = [cs0, cs1]
+            mark_region_bits!(cs_tup, g, tup_shapes; buffer_width = 0.5, ndim = 2)
+            @test (@allocated mark_region_bits!(cs_tup, g, tup_shapes; buffer_width = 0.5, ndim = 2)) == 0
+            mark_region_bits!(cs_vec, g, vec_shapes; buffer_width = 0.5, ndim = 2)
+            act_tup, buf_tup, region_match = 0, 0, true
+            AMReX.each_fab(cs0) do mfi, vbx, a1
+                a2 = AMReX.iarray4(cs_vec[1], mfi)
+                rx, ry, rz = AMReX.bounds(vbx)
+                for k in rz, j in ry, i in rx
+                    Bit.is_pic_active(a1[i, j, k, 1]) && (act_tup += 1)
+                    Bit.is_pic_buffer(a1[i, j, k, 1]) && (buf_tup += 1)
+                    (Bit.is_pic_active(a1[i, j, k, 1]) == Bit.is_pic_active(a2[i, j, k, 1]) &&
+                     Bit.is_pic_buffer(a1[i, j, k, 1]) == Bit.is_pic_buffer(a2[i, j, k, 1])) || (region_match = false)
+                end
+            end
+            @test act_tup > 0 && buf_tup > 0 && region_match
+
+            cs_dst = AMReX.allocate_cell_imf(g, 0, 1, 1)
+            update_cell_status!(cs_dst, AMReX.geometry(g, 0), (true, false, true); is_fake_2d = true, mark_edges_and_new = true)
+            sync_region_bits!(cs_dst, cs0, AMReX.geometry(g, 0))
+            @test (@allocated sync_region_bits!(cs_dst, cs0, AMReX.geometry(g, 0))) == 0
+            sync_ok = true
+            AMReX.each_fab(cs_dst) do mfi, vbx, ad
+                as = AMReX.iarray4(cs0, mfi)
+                rx, ry, rz = AMReX.bounds(vbx)
+                for k in rz, j in ry, i in rx
+                    (Bit.is_owner(ad[i, j, k, 1]) && Bit.is_new(ad[i, j, k, 1])) || (sync_ok = false)
+                    (Bit.is_pic_active(ad[i, j, k, 1]) == Bit.is_pic_active(as[i, j, k, 1]) &&
+                     Bit.is_pic_buffer(ad[i, j, k, 1]) == Bit.is_pic_buffer(as[i, j, k, 1])) || (sync_ok = false)
+                end
+            end
+            @test sync_ok
+
             pool = AMReX.ScratchMultiFabPool()
             AMReX.with_scratch_mf!(pool, g, 0, 1, 0; init_val = 3.0f0) do mf
                 @test AMReX.max_val(mf, 0, 0) ≈ 3.0

@@ -2,10 +2,11 @@ module LingXiaoBaseAMReXExt
 
 using AMReX: AMReX
 using LingXiaoBase: AbstractAMReXGrid, AbstractGeoShape, Bit, amr_core, bounding_box,
-    contains_point, is_fake_1d, is_fake_2d
+    contains_point, in_expanded_buffer, is_fake_1d, is_fake_2d, ndim_spatial
 using StaticArrays: SVector
-import LingXiaoBase: cell_volume, inv_cell_volume, mark_refined_cells!, register_refine_shape!,
-    total_spatial_cells, update_cell_status!, update_node_status!
+import LingXiaoBase: cell_volume, inv_cell_volume, mark_refined_cells!, mark_region_bits!,
+    register_refine_shape!, sync_region_bits!, total_spatial_cells, update_cell_status!,
+    update_node_status!
 
 @inline _to_ntuple3(c::NTuple{3, Real}) = (Float64(c[1]), Float64(c[2]), Float64(c[3]))
 @inline _to_ntuple3(c::SVector{3, <:Real}) = (Float64(c[1]), Float64(c[2]), Float64(c[3]))
@@ -494,6 +495,196 @@ function mark_refined_cells!(
         end
     end
     return nothing
+end
+
+# Zero-allocation region-bit tagging & bit-slice synchronization
+@inline _any_contains(::Tuple{}, ::Float64, ::Float64, ::Float64, ::Int)::Bool = false
+@inline function _any_contains(shapes::Tuple, x::Float64, y::Float64, z::Float64, ndim::Int)::Bool
+    return contains_point(first(shapes), x, y, z, ndim) || _any_contains(Base.tail(shapes), x, y, z, ndim)
+end
+
+@inline _any_in_buffer(::Tuple{}, ::Float64, ::Float64, ::Float64, ::Float64, ::Int)::Bool = false
+@inline function _any_in_buffer(shapes::Tuple, x::Float64, y::Float64, z::Float64, buf::Float64, ndim::Int)::Bool
+    return in_expanded_buffer(first(shapes), x, y, z, buf, ndim) || _any_in_buffer(Base.tail(shapes), x, y, z, buf, ndim)
+end
+
+function _clear_bits_fab!(arr, rx, ry, rz, keep_mask::Int32)
+    @inbounds for k in rz, j in ry, i in rx
+        arr[i, j, k, 1] = arr[i, j, k, 1] & keep_mask
+    end
+    return nothing
+end
+
+function _mark_region_tuple_fab!(
+        arr, rx, ry, rz,
+        plo::NTuple{3, Float64}, dx::NTuple{3, Float64}, ndim::Int,
+        shapes::S, buf::Float64,
+        active_mask::Int32, buffer_mask::Int32, keep_mask::Int32,
+    ) where {S <: Tuple}
+    has_buf = buf > 0.0
+    @inbounds for k in rz, j in ry, i in rx
+        s = arr[i, j, k, 1] & keep_mask
+        xc, yc, zc = AMReX.cell_center(plo, dx, i, j, k)
+        if _any_contains(shapes, xc, yc, zc, ndim)
+            s |= active_mask
+        elseif has_buf && _any_in_buffer(shapes, xc, yc, zc, buf, ndim)
+            s |= buffer_mask
+        end
+        arr[i, j, k, 1] = s
+    end
+    return nothing
+end
+
+function _mark_region_concrete_vec_fab!(
+        arr, rx, ry, rz,
+        plo::NTuple{3, Float64}, dx::NTuple{3, Float64}, ndim::Int,
+        shapes::AbstractVector{S}, buf::Float64,
+        active_mask::Int32, buffer_mask::Int32, keep_mask::Int32,
+    ) where {S <: AbstractGeoShape}
+    has_buf = buf > 0.0
+    @inbounds for k in rz, j in ry, i in rx
+        s = arr[i, j, k, 1] & keep_mask
+        xc, yc, zc = AMReX.cell_center(plo, dx, i, j, k)
+        in_act = false
+        for sh in shapes
+            if contains_point(sh, xc, yc, zc, ndim)
+                in_act = true
+                break
+            end
+        end
+        if in_act
+            s |= active_mask
+        elseif has_buf
+            for sh in shapes
+                if in_expanded_buffer(sh, xc, yc, zc, buf, ndim)
+                    s |= buffer_mask
+                    break
+                end
+            end
+        end
+        arr[i, j, k, 1] = s
+    end
+    return nothing
+end
+
+function _mark_single_shape_mf!(
+        cs::AMReX.JliMultiFab,
+        plo::NTuple{3, Float64}, dx::NTuple{3, Float64}, ndim::Int,
+        sh::S, buf::Float64,
+        active_mask::Int32, buffer_mask::Int32,
+    ) where {S <: AbstractGeoShape}
+    has_buf = buf > 0.0
+    clear_buf_mask = ~buffer_mask
+    AMReX.each_fab(cs) do _, vbx, arr
+        rx, ry, rz = AMReX.bounds(vbx)
+        @inbounds for k in rz, j in ry, i in rx
+            s = arr[i, j, k, 1]
+            xc, yc, zc = AMReX.cell_center(plo, dx, i, j, k)
+            if contains_point(sh, xc, yc, zc, ndim)
+                arr[i, j, k, 1] = (s & clear_buf_mask) | active_mask
+            elseif has_buf && (s & active_mask) == Int32(0) && in_expanded_buffer(sh, xc, yc, zc, buf, ndim)
+                arr[i, j, k, 1] = s | buffer_mask
+            end
+        end
+    end
+    return nothing
+end
+
+function mark_region_bits!(
+        cs::AMReX.JliMultiFab,
+        geom::AMReX.JlGeometry,
+        shapes::Union{Tuple{Vararg{AbstractGeoShape}}, AbstractVector{<:AbstractGeoShape}};
+        buffer_width::Real = 0.0,
+        ndim::Integer = 3,
+        active_bit::Integer = Bit.iPicActive_,
+        buffer_bit::Integer = Bit.iPicBuffer_,
+    )
+    plo = AMReX.prob_lo_tuple(geom)
+    dx = AMReX.cell_sizes(geom)
+    nd = Int(ndim)
+    buf = Float64(buffer_width)
+    active_mask = Int32(1) << active_bit
+    buffer_mask = Int32(1) << buffer_bit
+    keep_mask = ~(active_mask | buffer_mask)
+
+    if shapes isa Tuple
+        AMReX.each_fab(cs) do _, vbx, arr
+            rx, ry, rz = AMReX.bounds(vbx)
+            _mark_region_tuple_fab!(arr, rx, ry, rz, plo, dx, nd, shapes, buf, active_mask, buffer_mask, keep_mask)
+        end
+    elseif isconcretetype(eltype(shapes))
+        AMReX.each_fab(cs) do _, vbx, arr
+            rx, ry, rz = AMReX.bounds(vbx)
+            _mark_region_concrete_vec_fab!(arr, rx, ry, rz, plo, dx, nd, shapes, buf, active_mask, buffer_mask, keep_mask)
+        end
+    else
+        AMReX.each_fab(cs) do _, vbx, arr
+            rx, ry, rz = AMReX.bounds(vbx)
+            _clear_bits_fab!(arr, rx, ry, rz, keep_mask)
+        end
+        for sh in shapes
+            _mark_single_shape_mf!(cs, plo, dx, nd, sh, buf, active_mask, buffer_mask)
+        end
+    end
+    AMReX.fill_boundary!(cs, geom)
+    return cs
+end
+
+function mark_region_bits!(
+        cell_status::AbstractVector{<:AMReX.JliMultiFab},
+        g::AbstractAMReXGrid,
+        shapes::Union{Tuple{Vararg{AbstractGeoShape}}, AbstractVector{<:AbstractGeoShape}};
+        buffer_width::Real = 0.0,
+        ndim::Integer = hasfield(typeof(g), :ndim) ? Int(getfield(g, :ndim)) : ndim_spatial(g),
+        active_bit::Integer = Bit.iPicActive_,
+        buffer_bit::Integer = Bit.iPicBuffer_,
+    )
+    nd = Int(ndim)
+    buf = Float64(buffer_width)
+    ab = Int32(active_bit)
+    bb = Int32(buffer_bit)
+    for lev in 0:(AMReX.n_levels(g) - 1)
+        mark_region_bits!(
+            cell_status[lev + 1], AMReX.geometry(g, lev), shapes;
+            buffer_width = buf, ndim = nd, active_bit = ab, buffer_bit = bb,
+        )
+    end
+    return cell_status
+end
+
+function _sync_region_bits_fab!(dst_arr, src_arr, rx, ry, rz, mask::Int32, keep::Int32)
+    @inbounds for k in rz, j in ry, i in rx
+        dst_arr[i, j, k, 1] = (dst_arr[i, j, k, 1] & keep) | (src_arr[i, j, k, 1] & mask)
+    end
+    return nothing
+end
+
+function sync_region_bits!(
+        dst::AMReX.JliMultiFab,
+        src::AMReX.JliMultiFab,
+        geom::AMReX.JlGeometry;
+        mask::Int32 = (Int32(1) << Bit.iPicActive_) | (Int32(1) << Bit.iPicBuffer_),
+    )
+    keep = ~mask
+    AMReX.each_fab(dst) do mfi, vbx, dst_arr
+        src_arr = AMReX.iarray4(src, mfi)
+        rx, ry, rz = AMReX.bounds(vbx)
+        _sync_region_bits_fab!(dst_arr, src_arr, rx, ry, rz, mask, keep)
+    end
+    AMReX.fill_boundary!(dst, geom)
+    return dst
+end
+
+function sync_region_bits!(
+        dst_levels::AbstractVector{<:AMReX.JliMultiFab},
+        src_levels::AbstractVector{<:AMReX.JliMultiFab},
+        g::AbstractAMReXGrid;
+        mask::Int32 = (Int32(1) << Bit.iPicActive_) | (Int32(1) << Bit.iPicBuffer_),
+    )
+    for lev in 0:(AMReX.n_levels(g) - 1)
+        sync_region_bits!(dst_levels[lev + 1], src_levels[lev + 1], AMReX.geometry(g, lev); mask = mask)
+    end
+    return dst_levels
 end
 
 end # module LingXiaoBaseAMReXExt
