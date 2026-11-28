@@ -2,78 +2,91 @@
 # Generic MPI primitives, processor factorization, and SimulatedMPIComm harness
 # ==============================================================================
 
-"""
-    compute_process_dims(n_ranks::Integer, dim::Integer, global_N = nothing) -> NTuple{D, Int}
-
-Factor `n_ranks` into an automatic balanced Cartesian processor grid `Px × [Py × [Pz]]`
-for spatial dimension `dim ∈ {1, 2, 3}`, minimizing inter-rank halo surface area (when
-`global_N` is given) and aspect imbalance (`Px >= Py >= Pz`).
-"""
-function compute_process_dims(n_ranks::Integer, dim::Integer, global_N = nothing)
-    nr = Int(n_ranks)
-    D = Int(dim)
-    nr >= 1 || throw(ArgumentError("n_ranks must be >= 1, got $n_ranks"))
-    1 <= D <= 3 || throw(ArgumentError("dim must be 1, 2, or 3, got $dim"))
-    if global_N !== nothing && length(global_N) != D
-        throw(ArgumentError("global_N must have length $D, got $(length(global_N))"))
-    end
-    D == 1 && return (nr,)
-
+function _compute_process_dims_2d(nr::Int, global_N)::Tuple{Int, Int}
     best_score = (typemax(Int), typemax(Int), typemax(Int), typemax(Int))
-    best_dims = ntuple(d -> d == 1 ? nr : 1, D)
+    best_dims = (nr, 1)
+    for px in 1:nr
+        nr % px == 0 || continue
+        py = nr ÷ px
+        feas = global_N === nothing || (px <= Int(global_N[1]) && py <= Int(global_N[2])) ? 0 : 1
+        surf = if global_N === nothing
+            0
+        else
+            lx = Int(global_N[1]) ÷ px
+            ly = Int(global_N[2]) ÷ py
+            (px > 1 ? ly : 0) + (py > 1 ? lx : 0)
+        end
+        imbal = (px - py)^2
+        order_pen = px >= py ? 0 : 1
+        score = (feas, surf, imbal, order_pen)
+        if score < best_score
+            best_score = score
+            best_dims = (px, py)
+        end
+    end
+    return best_dims
+end
 
-    if D == 2
-        for px in 1:nr
-            nr % px == 0 || continue
-            py = nr ÷ px
-            feas = global_N === nothing || (px <= Int(global_N[1]) && py <= Int(global_N[2])) ? 0 : 1
+function _compute_process_dims_3d(nr::Int, global_N)::Tuple{Int, Int, Int}
+    best_score = (typemax(Int), typemax(Int), typemax(Int), typemax(Int))
+    best_dims = (nr, 1, 1)
+    for px in 1:nr
+        nr % px == 0 || continue
+        rem_yz = nr ÷ px
+        for py in 1:rem_yz
+            rem_yz % py == 0 || continue
+            pz = rem_yz ÷ py
+            feas = if global_N === nothing
+                0
+            else
+                (px <= Int(global_N[1]) && py <= Int(global_N[2]) && pz <= Int(global_N[3])) ? 0 : 1
+            end
             surf = if global_N === nothing
                 0
             else
                 lx = Int(global_N[1]) ÷ px
                 ly = Int(global_N[2]) ÷ py
-                (px > 1 ? ly : 0) + (py > 1 ? lx : 0)
+                lz = Int(global_N[3]) ÷ pz
+                (px > 1 ? ly * lz : 0) + (py > 1 ? lx * lz : 0) + (pz > 1 ? lx * ly : 0)
             end
-            imbal = (px - py)^2
-            order_pen = px >= py ? 0 : 1
+            imbal = (px - py)^2 + (py - pz)^2 + (px - pz)^2
+            order_pen = (px >= py ? 0 : 1) + (py >= pz ? 0 : 1)
             score = (feas, surf, imbal, order_pen)
             if score < best_score
                 best_score = score
-                best_dims = (px, py)
+                best_dims = (px, py, pz)
             end
         end
-        return best_dims
-    else
-        for px in 1:nr
-            nr % px == 0 || continue
-            rem_yz = nr ÷ px
-            for py in 1:rem_yz
-                rem_yz % py == 0 || continue
-                pz = rem_yz ÷ py
-                feas = if global_N === nothing
-                    0
-                else
-                    (px <= Int(global_N[1]) && py <= Int(global_N[2]) && pz <= Int(global_N[3])) ? 0 : 1
-                end
-                surf = if global_N === nothing
-                    0
-                else
-                    lx = Int(global_N[1]) ÷ px
-                    ly = Int(global_N[2]) ÷ py
-                    lz = Int(global_N[3]) ÷ pz
-                    (px > 1 ? ly * lz : 0) + (py > 1 ? lx * lz : 0) + (pz > 1 ? lx * ly : 0)
-                end
-                imbal = (px - py)^2 + (py - pz)^2 + (px - pz)^2
-                order_pen = (px >= py ? 0 : 1) + (py >= pz ? 0 : 1)
-                score = (feas, surf, imbal, order_pen)
-                if score < best_score
-                    best_score = score
-                    best_dims = (px, py, pz)
-                end
-            end
-        end
-        return best_dims
     end
+    return best_dims
+end
+
+"""
+    compute_process_dims(n_ranks::Integer, dim::Integer, global_N = nothing) -> NTuple{D, Int}
+    compute_process_dims(n_ranks::Integer, ::Val{D}, global_N = nothing) -> NTuple{D, Int}
+
+Factor `n_ranks` into an automatic balanced Cartesian processor grid `Px × [Py × [Pz]]`
+for spatial dimension `dim ∈ {1, 2, 3}`, minimizing inter-rank halo surface area (when
+`global_N` is given) and aspect imbalance (`Px >= Py >= Pz`).
+"""
+function compute_process_dims(n_ranks::Integer, ::Val{D}, global_N = nothing) where {D}
+    nr = Int(n_ranks)
+    nr >= 1 || throw(ArgumentError("n_ranks must be >= 1, got $n_ranks"))
+    1 <= D <= 3 || throw(ArgumentError("dim must be 1, 2, or 3, got $D"))
+    if global_N !== nothing && length(global_N) != D
+        throw(ArgumentError("global_N must have length $D, got $(length(global_N))"))
+    end
+    D == 1 && return (nr,)
+    D == 2 && return _compute_process_dims_2d(nr, global_N)
+    return _compute_process_dims_3d(nr, global_N)
+end
+
+Base.@constprop :aggressive function compute_process_dims(n_ranks::Integer, dim::Integer, global_N = nothing)
+    D = Int(dim)
+    1 <= D <= 3 || throw(ArgumentError("dim must be 1, 2, or 3, got $dim"))
+    D == 1 && return compute_process_dims(n_ranks, Val(1), global_N)
+    D == 2 && return compute_process_dims(n_ranks, Val(2), global_N)
+    return compute_process_dims(n_ranks, Val(3), global_N)
 end
 
 """
@@ -115,14 +128,14 @@ Returns `value` unchanged when `comm === nothing` or single-rank.
 @inline global_reduce(value, ::Any, ::Nothing) = value
 
 """
-    global_reduce!(buf::Array{FT}, [op = +, ] comm) -> buf
+    global_reduce!(buf::AbstractArray, [op = +, ] comm) -> buf
 
 In-place elementwise global reduction across all MPI ranks (`MPI.Allreduce!` under
 `LingXiaoBaseMPIExt`, deterministic in-process reduction under `SimulatedMPIComm`, and a
 no-op when `comm === nothing`).
 """
-@inline global_reduce!(buf::Array, comm) = global_reduce!(buf, +, comm)
-@inline global_reduce!(buf::Array, ::Any, ::Nothing) = buf
+@inline global_reduce!(buf::AbstractArray, comm) = global_reduce!(buf, +, comm)
+@inline global_reduce!(buf::AbstractArray, ::Any, ::Nothing) = buf
 
 """
     mpi_waitall!(reqs[, comm])
@@ -241,34 +254,43 @@ function mpi_barrier(comm::SimulatedMPIComm)
     return nothing
 end
 
-function _vec_to_bytes(v::AbstractArray{FT}, n_elem::Int) where {FT <: AbstractFloat}
-    n_bytes = n_elem * sizeof(FT)
+@inline _is_contiguous_dense(::DenseArray) = true
+@inline _is_contiguous_dense(::Base.FastContiguousSubArray) = true
+@inline _is_contiguous_dense(::AbstractArray) = false
+
+function _vec_to_bytes(v::AbstractArray{T}, n_elem::Int) where {T}
+    isbitstype(T) || throw(ArgumentError("Expected isbits element type, got $T"))
+    n_bytes = n_elem * sizeof(T)
     bytes = Vector{UInt8}(undef, n_bytes)
-    GC.@preserve v bytes begin
-        unsafe_copyto!(Ptr{UInt8}(pointer(bytes)), Ptr{UInt8}(pointer(v)), n_bytes)
+    if _is_contiguous_dense(v)
+        GC.@preserve v bytes begin
+            unsafe_copyto!(Ptr{UInt8}(pointer(bytes)), Ptr{UInt8}(pointer(v)), n_bytes)
+        end
+    else
+        copyto!(reinterpret(T, bytes), 1, v, 1, n_elem)
     end
     return bytes
 end
 
-function _bytes_to_vec!(v::AbstractArray{FT}, bytes::Vector{UInt8}, n_elem::Int) where {FT <: AbstractFloat}
-    n_bytes = n_elem * sizeof(FT)
+function _bytes_to_vec!(v::AbstractArray{T}, bytes::Vector{UInt8}, n_elem::Int) where {T}
+    isbitstype(T) || throw(ArgumentError("Expected isbits element type, got $T"))
+    n_bytes = n_elem * sizeof(T)
     length(bytes) >= n_bytes ||
         throw(ArgumentError("Received $(length(bytes)) bytes, expected $n_bytes bytes"))
-    GC.@preserve v bytes begin
-        unsafe_copyto!(Ptr{UInt8}(pointer(v)), Ptr{UInt8}(pointer(bytes)), n_bytes)
+    if _is_contiguous_dense(v)
+        GC.@preserve v bytes begin
+            unsafe_copyto!(Ptr{UInt8}(pointer(v)), Ptr{UInt8}(pointer(bytes)), n_bytes)
+        end
+    else
+        copyto!(v, 1, reinterpret(T, bytes), 1, n_elem)
     end
     return nothing
 end
 
 function _val_to_bytes(val::T) where {T}
     isbitstype(T) || throw(ArgumentError("Expected isbits value for SimulatedMPIComm reduction, got $T"))
-    n_bytes = sizeof(T)
-    bytes = Vector{UInt8}(undef, n_bytes)
-    ref = Ref{T}(val)
-    GC.@preserve ref bytes begin
-        p_src = Ptr{UInt8}(Base.unsafe_convert(Ptr{T}, ref))
-        unsafe_copyto!(Ptr{UInt8}(pointer(bytes)), p_src, n_bytes)
-    end
+    bytes = Vector{UInt8}(undef, sizeof(T))
+    GC.@preserve bytes unsafe_store!(Ptr{T}(pointer(bytes)), val)
     return bytes
 end
 
@@ -276,16 +298,10 @@ function _bytes_to_val(::Type{T}, bytes::Vector{UInt8}) where {T}
     isbitstype(T) || throw(ArgumentError("Expected isbits type for SimulatedMPIComm reduction, got $T"))
     n_bytes = sizeof(T)
     length(bytes) == n_bytes || throw(ArgumentError("Expected $n_bytes bytes for $T, got $(length(bytes))"))
-    ref = Ref{T}()
-    GC.@preserve ref bytes begin
-        p_dst = Ptr{UInt8}(Base.unsafe_convert(Ptr{T}, ref))
-        unsafe_copyto!(p_dst, Ptr{UInt8}(pointer(bytes)), n_bytes)
-    end
-    return ref[]
+    return GC.@preserve bytes unsafe_load(Ptr{T}(pointer(bytes)))
 end
 
-function global_reduce(value::Union{Real, SVector}, op, comm::SimulatedMPIComm)
-    T = typeof(value)
+function _sim_reduce_isbits(value::T, op, comm::SimulatedMPIComm) where {T}
     comm.size == 1 && return value
     cl = comm.cluster
     put!(cl.reduce_in[comm.rank + 1], _val_to_bytes(value))
@@ -302,32 +318,43 @@ function global_reduce(value::Union{Real, SVector}, op, comm::SimulatedMPIComm)
     return _bytes_to_val(T, take!(cl.reduce_out[comm.rank + 1]))
 end
 
+global_reduce(value::Number, op, comm::SimulatedMPIComm) =
+    _sim_reduce_isbits(value, op, comm)
+
+global_reduce(value::StaticArray{S, T}, op, comm::SimulatedMPIComm) where {S, T <: Number} =
+    _sim_reduce_isbits(value, op, comm)
+
+function global_reduce(value::AbstractArray{T}, op, comm::SimulatedMPIComm) where {T <: Number}
+    out = collect(value)
+    return global_reduce!(out, op, comm)
+end
+
 global_reduce(value::AbstractArray, op, comm::SimulatedMPIComm) =
     map(v -> global_reduce(v, op, comm), value)
 
-function global_reduce!(buf::Array{FT}, op, comm::SimulatedMPIComm) where {FT <: Real}
+function global_reduce!(buf::AbstractArray{T}, op, comm::SimulatedMPIComm) where {T <: Number}
+    isbitstype(T) || throw(ArgumentError("Expected isbits element type for SimulatedMPIComm reduction, got $T"))
     comm.size == 1 && return buf
     cl = comm.cluster
     n = length(buf)
-    raw = Vector{UInt8}(undef, n * sizeof(FT))
-    copyto!(reinterpret(FT, raw), vec(buf))
+    raw = Vector{UInt8}(undef, n * sizeof(T))
+    copyto!(reinterpret(T, raw), buf)
     put!(cl.reduce_in[comm.rank + 1], raw)
     if comm.rank == 0
-        acc = copy(reinterpret(FT, take!(cl.reduce_in[1])))
+        out_raw = take!(cl.reduce_in[1])
+        acc = reinterpret(T, out_raw)
         for r in 2:(comm.size)
-            other = reinterpret(FT, take!(cl.reduce_in[r]))
+            other = reinterpret(T, take!(cl.reduce_in[r]))
             @inbounds for i in 1:n
                 acc[i] = op(acc[i], other[i])
             end
         end
-        out_raw = Vector{UInt8}(undef, n * sizeof(FT))
-        copyto!(reinterpret(FT, out_raw), acc)
         for r in 1:(comm.size)
             put!(cl.reduce_out[r], out_raw)
         end
     end
     res_raw = take!(cl.reduce_out[comm.rank + 1])
-    copyto!(vec(buf), reinterpret(FT, res_raw))
+    copyto!(buf, reinterpret(T, res_raw))
     return buf
 end
 
@@ -372,7 +399,7 @@ struct SimulatedMPIRequest{FT, Dest <: AbstractArray{FT}}
     n_elem::Int
 end
 
-function mpi_waitall!(requests::Vector{<:SimulatedMPIRequest}, _comm = nothing)
+function mpi_waitall!(requests::AbstractVector{<:SimulatedMPIRequest}, _comm = nothing)
     for req in requests
         bytes = take!(req.recv_chan)
         _bytes_to_vec!(req.dest_buf, bytes, req.n_elem)
@@ -381,27 +408,27 @@ function mpi_waitall!(requests::Vector{<:SimulatedMPIRequest}, _comm = nothing)
 end
 
 function mpi_p2p_exchange!(
-        send_peers::Vector{Int},
-        send_bufs::Vector{Vector{FT}},
-        send_counts::Vector{Int},
-        recv_peers::Vector{Int},
-        recv_bufs::Vector{Vector{FT}},
-        recv_counts::Vector{Int},
+        send_peers::AbstractVector{<:Integer},
+        send_bufs::AbstractVector{<:AbstractVector{T}},
+        send_counts::AbstractVector{<:Integer},
+        recv_peers::AbstractVector{<:Integer},
+        recv_bufs::AbstractVector{<:AbstractVector{T}},
+        recv_counts::AbstractVector{<:Integer},
         comm::SimulatedMPIComm;
         tag::Int = 700,
-    ) where {FT <: AbstractFloat}
+    ) where {T}
     _ = tag
     my_r = comm.rank
     cl = comm.cluster
     self_j = 0
     for i in eachindex(send_peers)
-        p = send_peers[i]
-        n = send_counts[i]
+        p = Int(send_peers[i])
+        n = Int(send_counts[i])
         n == 0 && continue
         if p == my_r
             while true
                 self_j += 1
-                if recv_peers[self_j] == my_r && recv_counts[self_j] > 0
+                if Int(recv_peers[self_j]) == my_r && Int(recv_counts[self_j]) > 0
                     copyto!(recv_bufs[self_j], 1, send_bufs[i], 1, n)
                     break
                 end
@@ -411,8 +438,8 @@ function mpi_p2p_exchange!(
         end
     end
     for j in eachindex(recv_peers)
-        p = recv_peers[j]
-        n = recv_counts[j]
+        p = Int(recv_peers[j])
+        n = Int(recv_counts[j])
         (n == 0 || p == my_r) && continue
         bytes = take!(cl.p2p_gen[p + 1, my_r + 1])
         _bytes_to_vec!(recv_bufs[j], bytes, n)

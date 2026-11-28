@@ -1,7 +1,8 @@
 module LingXiaoBaseMPIExt
 
+using LingXiaoBase: _is_contiguous_dense
 using MPI: MPI
-using StaticArrays: SVector
+using StaticArrays: StaticArray
 import LingXiaoBase:
     comm_rank,
     comm_size,
@@ -23,22 +24,34 @@ function comm_split(comm::MPI.Comm, color::Int, key::Int)
     return sub == MPI.COMM_NULL ? nothing : sub
 end
 
-global_reduce(value::Real, op, comm::MPI.Comm) = MPI.Allreduce(value, op, comm)
+global_reduce(value::Number, op, comm::MPI.Comm) = MPI.Allreduce(value, op, comm)
 
-function global_reduce(value::SVector{C, FT}, op, comm::MPI.Comm) where {C, FT <: Real}
-    buf = Vector{FT}(undef, C)
-    @inbounds for c in 1:C
-        buf[c] = value[c]
+function global_reduce(value::StaticArray{S, T}, op, comm::MPI.Comm) where {S, T <: Number}
+    ref = Ref(value)
+    GC.@preserve ref begin
+        ptr = Ptr{T}(Base.unsafe_convert(Ptr{typeof(value)}, ref))
+        MPI.Allreduce!(MPI.RBuffer(MPI.IN_PLACE, ptr, Cint(length(value)), MPI.Datatype(T)), op, comm)
     end
-    MPI.Allreduce!(buf, op, comm)
-    return SVector{C, FT}(ntuple(c -> @inbounds(buf[c]), Val(C)))
+    return ref[]
+end
+
+function global_reduce(value::AbstractArray{T}, op, comm::MPI.Comm) where {T <: Number}
+    out = collect(value)
+    MPI.Allreduce!(out, op, comm)
+    return out
 end
 
 global_reduce(value::AbstractArray, op, comm::MPI.Comm) =
     map(v -> global_reduce(v, op, comm), value)
 
-function global_reduce!(buf::Array{FT}, op, comm::MPI.Comm) where {FT <: Real}
-    MPI.Allreduce!(buf, op, comm)
+function global_reduce!(buf::AbstractArray{T}, op, comm::MPI.Comm) where {T <: Number}
+    if _is_contiguous_dense(buf)
+        MPI.Allreduce!(buf, op, comm)
+        return buf
+    end
+    tmp = collect(buf)
+    MPI.Allreduce!(tmp, op, comm)
+    copyto!(buf, tmp)
     return buf
 end
 
@@ -47,48 +60,50 @@ function mpi_waitall!(mreqs::MPI.MultiRequest, _comm = nothing)
     return nothing
 end
 
-function mpi_waitall!(requests::Vector{MPI.Request}, _comm = nothing)
-    isempty(requests) || MPI.Waitall(requests)
+function mpi_waitall!(requests::AbstractVector{MPI.Request}, _comm = nothing)
+    isempty(requests) && return nothing
+    reqs = requests isa Vector{MPI.Request} ? requests : collect(requests)
+    MPI.Waitall(reqs)
     return nothing
 end
 
 function mpi_p2p_exchange!(
-        send_peers::Vector{Int},
-        send_bufs::Vector{Vector{FT}},
-        send_counts::Vector{Int},
-        recv_peers::Vector{Int},
-        recv_bufs::Vector{Vector{FT}},
-        recv_counts::Vector{Int},
+        send_peers::AbstractVector{<:Integer},
+        send_bufs::AbstractVector{<:AbstractVector{T}},
+        send_counts::AbstractVector{<:Integer},
+        recv_peers::AbstractVector{<:Integer},
+        recv_bufs::AbstractVector{<:AbstractVector{T}},
+        recv_counts::AbstractVector{<:Integer},
         comm::MPI.Comm;
         tag::Int = 700,
-    ) where {FT <: AbstractFloat}
+    ) where {T}
     my_r = comm_rank(comm)
-    dt = MPI.Datatype(FT)
+    dt = MPI.Datatype(T)
     n_rem = 0
     for i in eachindex(send_peers)
-        (send_counts[i] > 0 && send_peers[i] != my_r) && (n_rem += 1)
+        (Int(send_counts[i]) > 0 && Int(send_peers[i]) != my_r) && (n_rem += 1)
     end
     for j in eachindex(recv_peers)
-        (recv_counts[j] > 0 && recv_peers[j] != my_r) && (n_rem += 1)
+        (Int(recv_counts[j]) > 0 && Int(recv_peers[j]) != my_r) && (n_rem += 1)
     end
     mreqs = n_rem > 0 ? MPI.MultiRequest(n_rem) : nothing
     slot = 0
     for j in eachindex(recv_peers)
-        p = recv_peers[j]
-        n = recv_counts[j]
+        p = Int(recv_peers[j])
+        n = Int(recv_counts[j])
         (n == 0 || p == my_r) && continue
         slot += 1
         MPI.Irecv!(MPI.Buffer(recv_bufs[j], Cint(n), dt), p, tag, comm, mreqs[slot])
     end
     self_j = 0
     for i in eachindex(send_peers)
-        p = send_peers[i]
-        n = send_counts[i]
+        p = Int(send_peers[i])
+        n = Int(send_counts[i])
         n == 0 && continue
         if p == my_r
             while true
                 self_j += 1
-                if recv_peers[self_j] == my_r && recv_counts[self_j] > 0
+                if Int(recv_peers[self_j]) == my_r && Int(recv_counts[self_j]) > 0
                     copyto!(recv_bufs[self_j], 1, send_bufs[i], 1, n)
                     break
                 end

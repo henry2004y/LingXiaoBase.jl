@@ -26,6 +26,8 @@ _const_to_code_temp(u, x) = to_code(u, :temperature, x)
 _const_to_code_val_len(u, x) = to_code(u, x, :length)
 _const_to_phys_len(u, x) = to_physical(u, :length, x)
 _const_to_phys_len_u(u, x) = to_physical(u, :length, x, u"km")
+_cpd_2d(nr, gN) = compute_process_dims(nr, 2, gN)
+_cpd_3d(nr, gN) = compute_process_dims(nr, 3, gN)
 
 @testset "LingXiaoBase.jl" begin
     @testset "Code Quality & Hygiene (Aqua.jl)" begin
@@ -433,6 +435,13 @@ _const_to_phys_len_u(u, x) = to_physical(u, :length, x, u"km")
     @testset "Distributed Primitives & SimulatedMPIComm" begin
         @test compute_process_dims(4, 2, (16, 16)) == (2, 2)
         @test compute_process_dims(6, 3, (12, 12, 6)) == (2, 3, 1) || compute_process_dims(6, 3, (12, 12, 6)) == (3, 2, 1)
+        @test @inferred(compute_process_dims(4, Val(1))) == (4,)
+        @test @inferred(compute_process_dims(4, Val(2), (16, 16))) == (2, 2)
+        @test @inferred(compute_process_dims(6, Val(3), (12, 12, 6))) isa NTuple{3, Int}
+        @test @inferred(_cpd_2d(4, (16, 16))) == (2, 2)
+        @test @inferred(_cpd_3d(6, (12, 12, 6))) isa NTuple{3, Int}
+        @test (@allocated _cpd_2d(4, (16, 16))) == 0
+        @test (@allocated _cpd_3d(6, (12, 12, 6))) == 0
         @test comm_rank(nothing) == 0
         @test comm_size(nothing) == 1
         @test mpi_has_cuda(nothing) == false
@@ -441,6 +450,8 @@ _const_to_phys_len_u(u, x) = to_physical(u, :length, x, u"km")
         @test global_reduce([1.0, 2.0], nothing) == [1.0, 2.0]
         arr_noop = [1.0, 2.0]
         @test global_reduce!(arr_noop, nothing) === arr_noop
+        v_noop = view(arr_noop, 1:2)
+        @test global_reduce!(v_noop, nothing) === v_noop
 
         comms = make_simulated_comms(4)
         results = run_simulated_ranks(comms) do comm
@@ -449,24 +460,42 @@ _const_to_phys_len_u(u, x) = to_physical(u, :length, x, u"km")
             @assert nr == 4
             mpi_barrier(comm)
             s = global_reduce(Float64(rk + 1), +, comm)
+            sc = global_reduce(ComplexF64(rk + 1, 1.0), +, comm)
             sv = global_reduce(SVector(1.0, Float64(rk)), +, comm)
+            sm = global_reduce(SMatrix{2, 2, Float64}(rk, 1.0, 2.0, -Float64(rk)), +, comm)
             arr = [Float64(rk + 1), 1.0]
             global_reduce!(arr, +, comm)
+            arr_ro = global_reduce(view([Float64(rk + 1), 2.0, 3.0], 1:2), +, comm)
+            mv = MVector{2, Float64}(Float64(rk + 1), 2.0)
+            global_reduce!(mv, +, comm)
+            arr_sub = Float64[rk + 1, 99.0, 2.0]
+            global_reduce!(view(arr_sub, 1:2:3), +, comm)
             sub = comm_split(comm, rk < 2 ? 0 : -1, rk)
             sub_size = sub === nothing ? 0 : comm_size(sub)
             peer = mod(rk + 1, nr)
             prev = mod(rk - 1, nr)
             rbuf = [zeros(Float64, 2)]
             mpi_p2p_exchange!([peer], [Float64[rk + 10, rk + 20]], [2], [prev], rbuf, [2], comm)
-            return (s, sv, copy(arr), sub_size, rbuf[1], prev)
+            rbuf32 = [zeros(Float32, 2)]
+            mpi_p2p_exchange!(Int32[peer], [Float32[rk + 10, rk + 20]], Int32[2], Int32[prev], rbuf32, Int32[2], comm)
+            rbuf_i64 = [zeros(Int64, 2)]
+            mpi_p2p_exchange!([peer], [Int64[rk + 1, rk + 2]], [2], [prev], rbuf_i64, [2], comm)
+            return (s, sc, sv, sm, copy(arr), arr_ro, SVector(mv), arr_sub, sub_size, rbuf[1], rbuf32[1], rbuf_i64[1], prev)
         end
         for rk in 0:3
-            s, sv, arr, sub_size, recv_v, prev = results[rk + 1]
+            s, sc, sv, sm, arr, arr_ro, mv_sv, arr_sub, sub_size, recv_v, recv_v32, recv_i64, prev = results[rk + 1]
             @test s == 10.0
+            @test sc == ComplexF64(10.0, 4.0)
             @test sv == SVector(4.0, 6.0)
+            @test sm == SMatrix{2, 2, Float64}(6.0, 4.0, 8.0, -6.0)
             @test arr == [10.0, 4.0]
+            @test arr_ro == [10.0, 8.0]
+            @test mv_sv == SVector(10.0, 8.0)
+            @test arr_sub == [10.0, 99.0, 8.0]
             @test sub_size == (rk < 2 ? 2 : 0)
             @test recv_v == Float64[prev + 10, prev + 20]
+            @test recv_v32 == Float32[prev + 10, prev + 20]
+            @test recv_i64 == Int64[prev + 1, prev + 2]
         end
     end
 
