@@ -21,6 +21,12 @@ function _fast_bcast_alloc_test!(dst, a, b)
     end
 end
 
+_const_to_code_len(u, x) = to_code(u, :length, x)
+_const_to_code_temp(u, x) = to_code(u, :temperature, x)
+_const_to_code_val_len(u, x) = to_code(u, x, :length)
+_const_to_phys_len(u, x) = to_physical(u, :length, x)
+_const_to_phys_len_u(u, x) = to_physical(u, :length, x, u"km")
+
 @testset "LingXiaoBase.jl" begin
     @testset "Code Quality & Hygiene (Aqua.jl)" begin
         Aqua.test_all(
@@ -321,6 +327,41 @@ end
         @test_throws ArgumentError PhysicalUnits(; L = 1.0)
         @test_throws ArgumentError to_code(us, :number_density, 5.0)
         @test to_code(us, :velocity, 0) == 0.0
+
+        # HybridUnits{Float32} accuracy and Unitful precision preservation
+        hu32 = HybridUnits(; B0 = 5.0e-9, n0 = 1.0e7, T = Float32)
+        @test hu32.vA ≈ Float32(hu.vA) rtol = 1.0f-6
+        @test hu32.di ≈ Float32(hu.di) rtol = 1.0f-6
+        @test _const_to_code_val_len(hu32, 1.0u"km") isa Float32
+        @test @inferred(_const_to_code_val_len(hu32, 1.0u"km")) ≈ Float32(1000.0 / hu.di)
+
+        # StaticVector returns SVector{N} and Tuple returns NTuple{N} with 0 allocations
+        sv_q = SVector(1.0u"km", 2.0u"km", 3.0u"km")
+        tup_q = (1.0u"km", 2.0u"km", 3.0u"km")
+        @test @inferred(_const_to_code_len(us, sv_q)) isa SVector{3, Float64}
+        @test @inferred(_const_to_code_len(us, tup_q)) isa NTuple{3, Float64}
+        @test _const_to_code_len(us, sv_q) ≈ SVector(1.0, 2.0, 3.0) ./ 3389.5
+
+        # Constant-propagated 0-alloc & type-stable Unitful conversions
+        _const_to_code_len(us, 1.0u"km")
+        _const_to_code_temp(us, 1.0u"eV")
+        _const_to_code_val_len(pu_mhd, 1.0u"km")
+        _const_to_code_val_len(hu32, 1.0u"km")
+        _const_to_code_len(us, sv_q)
+        _const_to_code_len(us, tup_q)
+        _const_to_phys_len(us, 1.0)
+        _const_to_phys_len_u(us, 1.0)
+        @test @inferred(_const_to_code_len(us, 1.0u"km")) ≈ 1.0 / 3389.5
+        @test @inferred(_const_to_phys_len(us, 1.0)) ≈ 3389.5e3u"m"
+        @test @inferred(_const_to_phys_len_u(us, 1.0)) ≈ 3389.5u"km"
+        @test (@allocated _const_to_code_len(us, 1.0u"km")) == 0
+        @test (@allocated _const_to_code_temp(us, 1.0u"eV")) == 0
+        @test (@allocated _const_to_code_val_len(pu_mhd, 1.0u"km")) == 0
+        @test (@allocated _const_to_code_val_len(hu32, 1.0u"km")) == 0
+        @test (@allocated _const_to_code_len(us, sv_q)) == 0
+        @test (@allocated _const_to_code_len(us, tup_q)) == 0
+        @test (@allocated _const_to_phys_len(us, 1.0)) == 0
+        @test (@allocated _const_to_phys_len_u(us, 1.0)) == 0
     end
 
     @testset "Execution Macros & Host Staging" begin

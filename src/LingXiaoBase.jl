@@ -16,7 +16,7 @@ using LinearAlgebra: dot, norm
 using MuladdMacro: MuladdMacro
 using Polyester: Polyester
 using PrecompileTools: @compile_workload, @setup_workload
-using StaticArrays: SVector
+using StaticArrays: SVector, StaticArray, StaticVector
 using TimerOutputs: TimerOutputs, TimerOutput, @timeit, print_timer, reset_timer!
 
 include("interfaces.jl")

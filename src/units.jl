@@ -57,37 +57,40 @@ function HybridUnits(;
         mu0::Real = _MU0_SI,
         T::Type{<:AbstractFloat} = Float64,
     )
-    B0_T = T(B0)
-    n0_T = T(n0)
-    mi_T = T(m_i)
-    qi_T = T(q_i)
-    mu0_T = T(mu0)
-    vA = B0_T / sqrt(mu0_T * n0_T * mi_T)
-    Omega_ci = qi_T * B0_T / mi_T
+    B0_64 = Float64(B0)
+    n0_64 = Float64(n0)
+    mi_64 = Float64(m_i)
+    qi_64 = Float64(q_i)
+    mu0_64 = Float64(mu0)
+    vA = B0_64 / sqrt(mu0_64 * n0_64 * mi_64)
+    Omega_ci = qi_64 * B0_64 / mi_64
     di = vA / Omega_ci
-    E0 = vA * B0_T
-    J0 = B0_T / (mu0_T * di)
-    P0 = (B0_T^2) / mu0_T
-    return HybridUnits{T}(B0_T, n0_T, mi_T, qi_T, vA, Omega_ci, di, E0, J0, P0)
+    E0 = vA * B0_64
+    J0 = B0_64 / (mu0_64 * di)
+    P0 = (B0_64 * B0_64) / mu0_64
+    return HybridUnits{T}(
+        T(B0_64), T(n0_64), T(mi_64), T(qi_64),
+        T(vA), T(Omega_ci), T(di), T(E0), T(J0), T(P0),
+    )
 end
 
-to_normalized_velocity(u_si, units::HybridUnits) = u_si / units.vA
-to_si_velocity(u_norm, units::HybridUnits) = u_norm * units.vA
+@inline to_normalized_velocity(u_si, units::HybridUnits) = u_si / units.vA
+@inline to_si_velocity(u_norm, units::HybridUnits) = u_norm * units.vA
 
-to_normalized_length(x_si, units::HybridUnits) = x_si / units.di
-to_si_length(x_norm, units::HybridUnits) = x_norm * units.di
+@inline to_normalized_length(x_si, units::HybridUnits) = x_si / units.di
+@inline to_si_length(x_norm, units::HybridUnits) = x_norm * units.di
 
-to_normalized_time(t_si, units::HybridUnits) = t_si * units.Omega_ci
-to_si_time(t_norm, units::HybridUnits) = t_norm / units.Omega_ci
+@inline to_normalized_time(t_si, units::HybridUnits) = t_si * units.Omega_ci
+@inline to_si_time(t_norm, units::HybridUnits) = t_norm / units.Omega_ci
 
-to_normalized_B(B_si, units::HybridUnits) = B_si / units.B0
-to_si_B(B_norm, units::HybridUnits) = B_norm * units.B0
+@inline to_normalized_B(B_si, units::HybridUnits) = B_si / units.B0
+@inline to_si_B(B_norm, units::HybridUnits) = B_norm * units.B0
 
-to_normalized_E(E_si, units::HybridUnits) = E_si / units.E0
-to_si_E(E_norm, units::HybridUnits) = E_norm * units.E0
+@inline to_normalized_E(E_si, units::HybridUnits) = E_si / units.E0
+@inline to_si_E(E_norm, units::HybridUnits) = E_norm * units.E0
 
-to_normalized_density(n_si, units::HybridUnits) = n_si / units.n0
-to_si_density(n_norm, units::HybridUnits) = n_norm * units.n0
+@inline to_normalized_density(n_si, units::HybridUnits) = n_si / units.n0
+@inline to_si_density(n_norm, units::HybridUnits) = n_norm * units.n0
 
 # ------------------------------------------------------------------------------
 # MhdUnits & PlanetaryMhdUnits (BATSRUS / FLX normalization: mu0 = 1)
@@ -113,12 +116,14 @@ struct MhdUnits <: AbstractPlasmaUnits
 end
 
 # Hooks extended by LingXiaoBaseUnitfulExt
-@inline function _strip_si_loose(x::Real, ::Symbol)::Float64
-    return Float64(x)
-end
-@inline function _strip_si_loose(x, kind::Symbol)::Float64
+@noinline function _throw_strip_error(x, kind::Symbol)
     throw(ArgumentError("Expected Real or Unitful.Quantity for $kind (load Unitful to pass quantities), got $(typeof(x))"))
 end
+
+@inline _strip_si_loose(x::Real, ::Symbol)::Float64 = Float64(x)
+@inline _strip_si_loose(::Type{T}, x::Real, ::Symbol) where {T <: AbstractFloat} = T(x)
+@inline _strip_si_loose(x, kind::Symbol)::Float64 = _throw_strip_error(x, kind)
+@inline _strip_si_loose(::Type{T}, x, kind::Symbol) where {T <: AbstractFloat} = T(_throw_strip_error(x, kind))
 
 function MhdUnits(;
         L0 = _RE_SI,
@@ -229,7 +234,19 @@ const QUANTITY_KINDS = (
     :hyper_resistivity, :dimensionless,
 )
 
-@inline function _canonical_kind(kind::Symbol)::Symbol
+@noinline _throw_unknown_kind(kind::Symbol) =
+    throw(ArgumentError("unknown quantity kind :$kind; supported kinds: $(QUANTITY_KINDS)"))
+
+@noinline _throw_unknown_kind_for(sys::AbstractString, kind::Symbol) =
+    throw(ArgumentError("Unknown quantity kind for $sys: :$kind"))
+
+@noinline _throw_physical_bare_error(kind::Symbol, x) =
+    throw(ArgumentError("PhysicalUnits requires Unitful units for $kind inputs; got bare number $x"))
+
+@noinline _throw_norm_to_physical_error(kind::Symbol) =
+    throw(ArgumentError("NormalizedUnits has no physical scale; cannot convert $kind back to physical units"))
+
+Base.@constprop :aggressive @inline function _canonical_kind(kind::Symbol)::Symbol
     kind === :density && return :mass_density
     kind === :magnetic && return :magnetic_field
     kind === :B && return :magnetic_field
@@ -239,7 +256,7 @@ const QUANTITY_KINDS = (
     return kind
 end
 
-function _si2no(us::PhysicalUnits, kind::Symbol)::Float64
+Base.@constprop :aggressive @inline function _si2no(us::PhysicalUnits, kind::Symbol)::Float64
     k = _canonical_kind(kind)
     k === :length && return 1.0 / us.L0
     k === :time && return 1.0 / us.T0
@@ -261,10 +278,10 @@ function _si2no(us::PhysicalUnits, kind::Symbol)::Float64
     k === :resistivity && return us.J0 / us.E0
     k === :hyper_resistivity && return us.J0 / (us.E0 * us.L0^2)
     k === :dimensionless && return 1.0
-    throw(ArgumentError("unknown quantity kind :$kind; supported kinds: $(QUANTITY_KINDS)"))
+    _throw_unknown_kind(kind)
 end
 
-@inline function _unit_scale(u::MhdUnits, kind::Symbol)::Float64
+Base.@constprop :aggressive @inline function _unit_scale(u::MhdUnits, kind::Symbol)::Float64
     k = _canonical_kind(kind)
     k === :length && return u.L0
     k === :velocity && return u.U0
@@ -277,10 +294,10 @@ end
     k === :current_density && return u.J0
     k === :frequency && return inv(u.T0)
     k === :dimensionless && return 1.0
-    throw(ArgumentError("Unknown quantity kind for MhdUnits: :$kind"))
+    _throw_unknown_kind_for("MhdUnits", kind)
 end
 
-@inline function _unit_scale(u::HybridUnits, kind::Symbol)
+Base.@constprop :aggressive @inline function _unit_scale(u::HybridUnits, kind::Symbol)
     k = _canonical_kind(kind)
     k === :length && return u.di
     k === :velocity && return u.vA
@@ -295,7 +312,7 @@ end
     k === :mass && return u.m_i
     k === :charge && return u.q_i
     k === :dimensionless && return one(u.B0)
-    throw(ArgumentError("Unknown quantity kind for HybridUnits: :$kind"))
+    _throw_unknown_kind_for("HybridUnits", kind)
 end
 
 function si2no_factors(us::PhysicalUnits)
@@ -322,30 +339,34 @@ Convert a physical scalar/quantity/tuple/vector `x` into normalized code units.
 """
 function to_code end
 
-to_code(u::AbstractPlasmaUnits, kind::Symbol, x::Tuple) = map(v -> to_code(u, kind, v), x)
+Base.@constprop :aggressive @inline function to_code(u::AbstractPlasmaUnits, kind::Symbol, x::Tuple)
+    return ntuple(i -> @inbounds(to_code(u, kind, x[i])), Val(length(x)))
+end
+Base.@constprop :aggressive @inline function to_code(u::AbstractPlasmaUnits, kind::Symbol, x::StaticVector{N}) where {N}
+    return SVector{N}(ntuple(i -> @inbounds(to_code(u, kind, x[i])), Val(N)))
+end
 to_code(u::AbstractPlasmaUnits, kind::Symbol, x::AbstractVector) = Tuple(to_code(u, kind, v) for v in x)
-to_code(::AbstractPlasmaUnits, ::Symbol, ::Nothing) = nothing
+@inline to_code(::AbstractPlasmaUnits, ::Symbol, ::Nothing) = nothing
 
-function to_code(us::PhysicalUnits, kind::Symbol, x::Real)::Float64
+Base.@constprop :aggressive @inline function to_code(us::PhysicalUnits, kind::Symbol, x::Real)::Float64
     k = _canonical_kind(kind)
     k === :dimensionless && return Float64(x)
-    k in QUANTITY_KINDS || throw(ArgumentError("unknown quantity kind :$kind; supported kinds: $(QUANTITY_KINDS)"))
+    k in QUANTITY_KINDS || _throw_unknown_kind(kind)
     iszero(x) && return 0.0
-    throw(ArgumentError("PhysicalUnits requires Unitful units for $kind inputs; got bare number $x"))
+    _throw_physical_bare_error(kind, x)
 end
 
-function to_code(::NormalizedUnits, kind::Symbol, x::Real)::Float64
+Base.@constprop :aggressive @inline function to_code(::NormalizedUnits, kind::Symbol, x::Real)::Float64
     k = _canonical_kind(kind)
-    k === :dimensionless || k in QUANTITY_KINDS ||
-        throw(ArgumentError("unknown quantity kind :$kind; supported kinds: $(QUANTITY_KINDS)"))
+    k === :dimensionless || k in QUANTITY_KINDS || _throw_unknown_kind(kind)
     return Float64(x)
 end
 
-@inline to_code(::NormalizedUnits, val::Real, ::Symbol)::Float64 = Float64(val)
-@inline to_code(u::MhdUnits, val::Real, kind::Symbol)::Float64 = Float64(val) / _unit_scale(u, kind)
-@inline to_code(u::MhdUnits, kind::Symbol, val::Real)::Float64 = Float64(val) / _unit_scale(u, kind)
-@inline to_code(u::HybridUnits, val::Real, kind::Symbol) = val / _unit_scale(u, kind)
-@inline to_code(u::HybridUnits, kind::Symbol, val::Real) = val / _unit_scale(u, kind)
+Base.@constprop :aggressive @inline to_code(::NormalizedUnits, val::Real, ::Symbol)::Float64 = Float64(val)
+Base.@constprop :aggressive @inline to_code(u::MhdUnits, val::Real, kind::Symbol)::Float64 = Float64(val) / _unit_scale(u, kind)
+Base.@constprop :aggressive @inline to_code(u::MhdUnits, kind::Symbol, val::Real)::Float64 = Float64(val) / _unit_scale(u, kind)
+Base.@constprop :aggressive @inline to_code(u::HybridUnits{T}, val::Real, kind::Symbol) where {T} = T(val) / _unit_scale(u, kind)
+Base.@constprop :aggressive @inline to_code(u::HybridUnits{T}, kind::Symbol, val::Real) where {T} = T(val) / _unit_scale(u, kind)
 
 """
     to_physical(u::AbstractPlasmaUnits, kind::Symbol, x[, unit])
@@ -360,18 +381,14 @@ function _to_physical_unitful(args...)
     error("Unitful must be loaded (`using Unitful`) to convert PhysicalUnits code values to physical quantities.")
 end
 
-@inline to_physical(us::PhysicalUnits, kind::Symbol, x::Real) = _to_physical_unitful(us, kind, x)
-@inline to_physical(us::PhysicalUnits, kind::Symbol, x::Real, unit) = _to_physical_unitful(us, kind, x, unit)
+Base.@constprop :aggressive @inline to_physical(us::PhysicalUnits, kind::Symbol, x::Real) = _to_physical_unitful(us, kind, x)
+Base.@constprop :aggressive @inline to_physical(us::PhysicalUnits, kind::Symbol, x::Real, unit) = _to_physical_unitful(us, kind, x, unit)
 
-to_physical(::NormalizedUnits, kind::Symbol, x::Real) = throw(
-    ArgumentError("NormalizedUnits has no physical scale; cannot convert $kind back to physical units")
-)
-to_physical(::NormalizedUnits, kind::Symbol, x::Real, unit) = throw(
-    ArgumentError("NormalizedUnits has no physical scale; cannot convert $kind back to physical units")
-)
+@inline to_physical(::NormalizedUnits, kind::Symbol, x::Real) = _throw_norm_to_physical_error(kind)
+@inline to_physical(::NormalizedUnits, kind::Symbol, x::Real, unit) = _throw_norm_to_physical_error(kind)
 
-@inline to_physical(::NormalizedUnits, val::Real, ::Symbol)::Float64 = Float64(val)
-@inline to_physical(u::MhdUnits, val::Real, kind::Symbol)::Float64 = Float64(val) * _unit_scale(u, kind)
-@inline to_physical(u::MhdUnits, kind::Symbol, val::Real)::Float64 = Float64(val) * _unit_scale(u, kind)
-@inline to_physical(u::HybridUnits, val::Real, kind::Symbol) = val * _unit_scale(u, kind)
-@inline to_physical(u::HybridUnits, kind::Symbol, val::Real) = val * _unit_scale(u, kind)
+Base.@constprop :aggressive @inline to_physical(::NormalizedUnits, val::Real, ::Symbol)::Float64 = Float64(val)
+Base.@constprop :aggressive @inline to_physical(u::MhdUnits, val::Real, kind::Symbol)::Float64 = Float64(val) * _unit_scale(u, kind)
+Base.@constprop :aggressive @inline to_physical(u::MhdUnits, kind::Symbol, val::Real)::Float64 = Float64(val) * _unit_scale(u, kind)
+Base.@constprop :aggressive @inline to_physical(u::HybridUnits{T}, val::Real, kind::Symbol) where {T} = T(val) * _unit_scale(u, kind)
+Base.@constprop :aggressive @inline to_physical(u::HybridUnits{T}, kind::Symbol, val::Real) where {T} = T(val) * _unit_scale(u, kind)
