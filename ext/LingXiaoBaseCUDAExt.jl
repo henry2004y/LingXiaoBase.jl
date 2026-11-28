@@ -1,6 +1,6 @@
 module LingXiaoBaseCUDAExt
 
-using CUDA: CUDA, CUDABackend, CuArray
+using CUDA: AnyCuArray, CUDA, CUDABackend
 using LingXiaoBase: LingXiaoBase
 import LingXiaoBase:
     device_kind,
@@ -15,6 +15,7 @@ import LingXiaoBase:
 Allocate a zero-initialized `CuArray` workspace buffer on the active CUDA device.
 """
 device_workspace(::CUDABackend, ::Type{T}, dims::Integer...) where {T} = CUDA.zeros(T, dims...)
+@inline device_workspace(::CUDABackend, ::Type{T}, dims::Tuple{Vararg{Integer}}) where {T} = CUDA.zeros(T, Int.(dims)...)
 
 """
     pinned_buffer(::CUDABackend, ::Type{T}, dims...) -> Array
@@ -22,14 +23,15 @@ device_workspace(::CUDABackend, ::Type{T}, dims::Integer...) where {T} = CUDA.ze
 Allocate page-locked host memory (`CUDA.pin`) for asynchronous host-device staging.
 """
 pinned_buffer(::CUDABackend, ::Type{T}, dims::Integer...) where {T} = CUDA.pin(zeros(T, dims...))
+@inline pinned_buffer(::CUDABackend, ::Type{T}, dims::Tuple{Vararg{Integer}}) where {T} = CUDA.pin(zeros(T, Int.(dims)))
 
 """
-    stage_to_host!(dst, src::CuArray)
+    stage_to_host!(dst, src::AnyCuArray)
 
 Copy device array `src` into host buffer `dst` and synchronize the CUDA stream before
 returning `dst`.
 """
-function stage_to_host!(dst::AbstractArray, src::CuArray)
+function stage_to_host!(dst::AbstractArray, src::AnyCuArray)
     copyto!(dst, src)
     CUDA.synchronize()
     return dst

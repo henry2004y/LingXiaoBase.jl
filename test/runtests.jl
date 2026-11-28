@@ -385,6 +385,14 @@ _const_to_phys_len_u(u, x) = to_physical(u, :length, x, u"km")
         allocs = _fast_bcast_alloc_test!(dst, a, b)
         @test dst == fill(5.0, 64)
         @test allocs == 0
+
+        # Host SubArray fast broadcast is also 0-alloc
+        vdst = view(dst, 1:32)
+        va = view(a, 1:32)
+        vb = view(b, 1:32)
+        allocs_view = _fast_bcast_alloc_test!(vdst, va, vb)
+        @test vdst == fill(5.0, 32)
+        @test allocs_view == 0
     end
 
     @testset "Backend Services (Nothing & KA CPU)" begin
@@ -394,17 +402,31 @@ _const_to_phys_len_u(u, x) = to_physical(u, :length, x, u"km")
             @test size(ws) == (4, 5)
             @test all(iszero, ws)
 
+            ws_t = device_workspace(be, Float64, (4, 5))
+            @test ws_t isa Matrix{Float64} && size(ws_t) == (4, 5)
+
             ab = allocate_backend(be, Float32, 8)
             @test eltype(ab) === Float32
             @test length(ab) == 8
 
+            ab_t = allocate_backend(be, Float32, (2, 4))
+            @test eltype(ab_t) === Float32 && size(ab_t) == (2, 4)
+
             pin = pinned_buffer(be, Float64, 4, 5)
+            pin_t = pinned_buffer(be, Float64, (4, 5))
+            @test size(pin_t) == (4, 5)
             fill!(ws, 3.0)
             stage_to_host!(pin, ws)
             @test pin == fill(3.0, 4, 5)
+            @test (@allocated stage_to_host!(pin, ws)) == 0
+            vws = view(ws, :, :)
+            stage_to_host!(pin, vws)
+            @test (@allocated stage_to_host!(pin, vws)) == 0
             @test sync_backend(be) === nothing
             @test !isempty(device_kind(be))
+            @test (@allocated device_kind(be)) == 0
         end
+        @test size(pinned_buffer(Float32, (3, 4))) == (3, 4)
         @test_throws ErrorException cuda_backend()
     end
 

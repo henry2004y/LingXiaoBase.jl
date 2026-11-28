@@ -2,9 +2,7 @@
 # Zero-allocation CPU threading, IEEE FMA, optional timing, and host staging
 # ==============================================================================
 
-@inline _exact_fma(a::Float64, b::Float64, c::Float64) = fma(a, b, c)
-@inline _exact_fma(a::Float32, b::Float32, c::Float32) = fma(a, b, c)
-@inline _exact_fma(a::Float16, b::Float16, c::Float16) = fma(a, b, c)
+@inline _exact_fma(a::T, b::T, c::T) where {T <: Base.IEEEFloat} = fma(a, b, c)
 @inline _exact_fma(a, b, c) = muladd(a, b, c)
 
 _to_exact_fma(x) = x === Base.muladd ? _exact_fma : x
@@ -80,6 +78,17 @@ macro _cpu_batch(loop_expr)
     end
 end
 
+@inline _is_host_array(::Array) = true
+@inline _is_host_array(A::SubArray) = _is_host_array(parent(A))
+@inline _is_host_array(A::Base.ReshapedArray) = _is_host_array(parent(A))
+@inline _is_host_array(A::Base.ReinterpretArray) = _is_host_array(parent(A))
+@inline _is_host_array(A::PermutedDimsArray) = _is_host_array(parent(A))
+@inline _is_host_array(::AbstractArray) = false
+
+@inline _is_host_strided(::Array) = true
+@inline _is_host_strided(A::StridedArray) = _is_host_array(A)
+@inline _is_host_strided(::AbstractArray) = false
+
 """
     @_fast_bcast!(dst, assign_expr)
 
@@ -101,7 +110,7 @@ macro _fast_bcast!(dst, assign_expr)
         assign_expr,
     )
     return quote
-        if $(esc(dst)) isa Array
+        if $_is_host_strided($(esc(dst)))
             if $_try_enter_cpu_batch()
                 try
                     $(esc(fb_true))

@@ -13,6 +13,7 @@ Allocate a zero-initialized reusable workspace array on `backend`. Host/CPU back
 `LingXiaoBaseCUDAExt`.
 """
 device_workspace(::Nothing, ::Type{T}, dims::Integer...) where {T} = zeros(T, dims...)
+@inline device_workspace(::Nothing, ::Type{T}, dims::Tuple{Vararg{Integer}}) where {T} = zeros(T, Int.(dims))
 
 """
     allocate_backend(backend, ::Type{T}, dims...) -> AbstractArray
@@ -21,6 +22,7 @@ Allocate an uninitialized buffer of element type `T` and shape `dims` on `backen
 Extended for `KernelAbstractions.Backend` by `LingXiaoBaseKAExt`.
 """
 allocate_backend(::Nothing, ::Type{T}, dims::Integer...) where {T} = Array{T}(undef, dims...)
+@inline allocate_backend(::Nothing, ::Type{T}, dims::Tuple{Vararg{Integer}}) where {T} = Array{T}(undef, Int.(dims))
 
 """
     pinned_buffer(::Type{T}, dims...) -> AbstractArray
@@ -30,7 +32,15 @@ Allocate a host staging buffer. Returns a standard `Array` on CPU; `LingXiaoBase
 overrides this with page-locked host memory (`CUDA.pin`) for asynchronous transfers.
 """
 pinned_buffer(::Type{T}, dims::Integer...) where {T} = pinned_buffer(nothing, T, dims...)
+@inline pinned_buffer(::Type{T}, dims::Tuple{Vararg{Integer}}) where {T} = pinned_buffer(nothing, T, dims)
 pinned_buffer(::Any, ::Type{T}, dims::Integer...) where {T} = zeros(T, dims...)
+@inline pinned_buffer(::Any, ::Type{T}, dims::Tuple{Vararg{Integer}}) where {T} = zeros(T, Int.(dims))
+
+@noinline function _stage_sync(src::AbstractArray)
+    sync_fn = _STAGE_SYNC_FN[]
+    sync_fn !== nothing && sync_fn(src)
+    return nothing
+end
 
 """
     stage_to_host!(dst, src)
@@ -38,12 +48,9 @@ pinned_buffer(::Any, ::Type{T}, dims::Integer...) where {T} = zeros(T, dims...)
 Copy `src` (possibly device-resident) into host buffer `dst` and block until completion on
 asynchronous backends.
 """
-stage_to_host!(dst::AbstractArray, src::Array) = (copyto!(dst, src); dst)
-
-function stage_to_host!(dst::AbstractArray, src::AbstractArray)
+@inline function stage_to_host!(dst::AbstractArray, src::AbstractArray)
     copyto!(dst, src)
-    sync_fn = _STAGE_SYNC_FN[]
-    sync_fn !== nothing && sync_fn(src)
+    _is_host_array(src) || _stage_sync(src)
     return dst
 end
 
@@ -60,6 +67,7 @@ sync_backend(::Nothing) = nothing
 
 Return a human-readable identifier for `backend`.
 """
+@inline device_kind(::Nothing) = "Nothing"
 device_kind(backend) = string(typeof(backend))
 
 """
