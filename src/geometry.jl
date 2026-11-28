@@ -1,3 +1,10 @@
+const _Point3 = Union{NTuple{3, Real}, SVector{3, <:Real}}
+
+@inline _elem_promote_type(x::Real) = typeof(x)
+@inline _elem_promote_type(t::NTuple{3, Real}) = promote_type(typeof(t[1]), typeof(t[2]), typeof(t[3]))
+@inline _elem_promote_type(::SVector{3, T}) where {T <: Real} = T
+@inline _coord_float_type(args...) = float(promote_type(map(_elem_promote_type, args)...))
+
 """
     geo_shape(obs::AbstractObstacle) -> AbstractGeoShape
 
@@ -8,7 +15,7 @@ function geo_shape end
 """
     signed_distance(shape::AbstractGeoShape, x, y, z) -> Real
     signed_distance(shape::AbstractGeoShape, x, y, z, ndim::Integer) -> Real
-    signed_distance(shape::AbstractGeoShape, r::AbstractVector) -> Real
+    signed_distance(shape::AbstractGeoShape, r::Union{AbstractVector, NTuple{3, Real}}) -> Real
 
 Evaluate the signed distance from point `(x, y, z)` to `shape` (`<= 0` inside or on boundary,
 `> 0` outside). When `ndim < 3`, concrete shapes project unused trailing dimensions onto
@@ -16,7 +23,7 @@ their center/reference coordinate.
 """
 function signed_distance end
 
-@inline signed_distance(shape::AbstractGeoShape, r::AbstractVector) =
+@inline signed_distance(shape::AbstractGeoShape, r::Union{AbstractVector, NTuple{3, Real}}) =
     signed_distance(shape, r[1], r[2], r[3])
 
 @inline signed_distance(shape::AbstractGeoShape, x::Real, y::Real, z::Real, ::Integer) =
@@ -24,7 +31,7 @@ function signed_distance end
 
 """
     contains_point(shape::AbstractGeoShape, x, y, z) -> Bool
-    contains_point(shape::AbstractGeoShape, r::AbstractVector) -> Bool
+    contains_point(shape::AbstractGeoShape, r::Union{AbstractVector, NTuple{3, Real}}) -> Bool
     contains_point(shape::AbstractGeoShape, x, y, z, ndim::Integer) -> Bool
 
 Return `true` when `(x, y, z)` lies inside or on the surface of `shape` (`signed_distance <= 0`).
@@ -32,7 +39,7 @@ Return `true` when `(x, y, z)` lies inside or on the surface of `shape` (`signed
 @inline contains_point(shape::AbstractGeoShape, x, y, z)::Bool =
     signed_distance(shape, x, y, z) <= 0
 
-@inline contains_point(shape::AbstractGeoShape, r::AbstractVector)::Bool =
+@inline contains_point(shape::AbstractGeoShape, r::Union{AbstractVector, NTuple{3, Real}})::Bool =
     contains_point(shape, r[1], r[2], r[3])
 
 @inline contains_point(shape::AbstractGeoShape, x::Real, y::Real, z::Real, ndim::Integer)::Bool =
@@ -41,7 +48,7 @@ Return `true` when `(x, y, z)` lies inside or on the surface of `shape` (`signed
 """
     surface_normal(shape::AbstractGeoShape, x, y, z; h = nothing) -> SVector{3}
     surface_normal(shape::AbstractGeoShape, x, y, z, ndim::Integer; h = nothing) -> SVector{3}
-    surface_normal(shape::AbstractGeoShape, r::AbstractVector; h = nothing) -> SVector{3}
+    surface_normal(shape::AbstractGeoShape, r::Union{AbstractVector, NTuple{3, Real}}; h = nothing) -> SVector{3}
 
 Return the unit outward surface normal of `shape` at `(x, y, z)`. Defaults to central
 finite differences over `signed_distance` with precision-aware step `cbrt(eps(FT))`;
@@ -58,7 +65,7 @@ concrete shapes override with exact analytical formulas.
     return nrm > 0 ? SVector(gx / nrm, gy / nrm, gz / nrm) : SVector(one(gx), zero(gx), zero(gx))
 end
 
-@inline surface_normal(shape::AbstractGeoShape, r::AbstractVector; kwargs...) =
+@inline surface_normal(shape::AbstractGeoShape, r::Union{AbstractVector, NTuple{3, Real}}; kwargs...) =
     surface_normal(shape, r[1], r[2], r[3]; kwargs...)
 
 @inline surface_normal(shape::AbstractGeoShape, x::Real, y::Real, z::Real, ::Integer; kwargs...) =
@@ -96,18 +103,18 @@ function BoxShape(
         cx::Real, cy::Real, cz::Real,
         hx::Real, hy::Real, hz::Real,
     )
-    FT = promote_type(Float64, typeof(cx), typeof(cy), typeof(cz), typeof(hx), typeof(hy), typeof(hz))
+    FT = _coord_float_type(cx, cy, cz, hx, hy, hz)
     return BoxShape{FT}(SVector{3, FT}(cx, cy, cz), SVector{3, FT}(hx, hy, hz))
 end
 
 function BoxShape(lo::NTuple{3, Real}, hi::NTuple{3, Real})
-    FT = promote_type(Float64, eltype(lo), eltype(hi))
-    l = SVector{3, FT}(lo)
-    h = SVector{3, FT}(hi)
+    FT = _coord_float_type(lo, hi)
+    l = SVector{3, FT}(lo[1], lo[2], lo[3])
+    h = SVector{3, FT}(hi[1], hi[2], hi[3])
     return BoxShape{FT}(FT(0.5) * (l + h), FT(0.5) * (h - l))
 end
 
-@inline function Base.getproperty(s::BoxShape, sym::Symbol)
+Base.@constprop :aggressive @inline function Base.getproperty(s::BoxShape, sym::Symbol)
     if sym === :lo
         return Tuple(getfield(s, :center) - getfield(s, :half_extents))
     elseif sym === :hi
@@ -139,12 +146,12 @@ end
     return sqrt(max(qx, zero(FT))^2 + max(qy, zero(FT))^2) + min(max(qx, qy), zero(FT))
 end
 
-@inline function contains_point(s::BoxShape, x::Real, y::Real, z::Real, ndim::Integer)::Bool
+@inline function contains_point(s::BoxShape{FT}, x::Real, y::Real, z::Real, ndim::Integer = 3)::Bool where {FT}
     c = getfield(s, :center)
     h = getfield(s, :half_extents)
-    in_x = abs(x - c[1]) <= h[1]
-    in_y = ndim < 2 || (abs(y - c[2]) <= h[2])
-    in_z = ndim < 3 || (abs(z - c[3]) <= h[3])
+    in_x = abs(FT(x) - c[1]) <= h[1]
+    in_y = ndim < 2 || (abs(FT(y) - c[2]) <= h[2])
+    in_z = ndim < 3 || (abs(FT(z) - c[3]) <= h[3])
     return in_x && in_y && in_z
 end
 
@@ -180,12 +187,13 @@ end
 @inline bounding_box(s::BoxShape) =
     (getfield(s, :center) - getfield(s, :half_extents), getfield(s, :center) + getfield(s, :half_extents))
 
-@inline function in_expanded_buffer(s::BoxShape, x::Real, y::Real, z::Real, buf::Real, ndim::Integer = 3)::Bool
+@inline function in_expanded_buffer(s::BoxShape{FT}, x::Real, y::Real, z::Real, buf::Real, ndim::Integer = 3)::Bool where {FT}
     c = getfield(s, :center)
     h = getfield(s, :half_extents)
-    in_x = abs(x - c[1]) <= h[1] + buf
-    in_y = ndim < 2 || (abs(y - c[2]) <= h[2] + buf)
-    in_z = ndim < 3 || (abs(z - c[3]) <= h[3] + buf)
+    b = FT(buf)
+    in_x = abs(FT(x) - c[1]) <= h[1] + b
+    in_y = ndim < 2 || (abs(FT(y) - c[2]) <= h[2] + b)
+    in_z = ndim < 3 || (abs(FT(z) - c[3]) <= h[3] + b)
     return in_x && in_y && in_z
 end
 
@@ -199,11 +207,18 @@ struct SphereShape{FT <: AbstractFloat} <: AbstractGeoShape
     radius::FT
 end
 
-SphereShape(r::Real) = SphereShape{Float64}(SVector{3, Float64}(0.0, 0.0, 0.0), Float64(r))
+function SphereShape(r::Real)
+    FT = float(typeof(r))
+    return SphereShape{FT}(zero(SVector{3, FT}), FT(r))
+end
 SphereShape(center::NTuple{3, Real}, radius::Real) =
     SphereShape(center[1], center[2], center[3], radius)
+function SphereShape(center::SVector{3, T}, radius::R) where {T <: Real, R <: Real}
+    FT = _coord_float_type(center, radius)
+    return SphereShape{FT}(SVector{3, FT}(center), FT(radius))
+end
 function SphereShape(cx::Real, cy::Real, cz::Real, r::Real)
-    FT = promote_type(Float64, typeof(cx), typeof(cy), typeof(cz), typeof(r))
+    FT = _coord_float_type(cx, cy, cz, r)
     return SphereShape{FT}(SVector{3, FT}(cx, cy, cz), FT(r))
 end
 
@@ -218,18 +233,11 @@ end
     return sqrt(dx * dx + dy * dy) - s.radius
 end
 
-@inline function contains_point(s::SphereShape{FT}, x::Real, y::Real, z::Real)::Bool where {FT}
-    dx = FT(x) - s.center[1]
-    dy = FT(y) - s.center[2]
-    dz = FT(z) - s.center[3]
-    return (dx * dx + dy * dy + dz * dz) <= s.radius * s.radius
-end
-
-@inline function contains_point(s::SphereShape, x::Real, y::Real, z::Real, ndim::Integer)::Bool
+@inline function contains_point(s::SphereShape{FT}, x::Real, y::Real, z::Real, ndim::Integer = 3)::Bool where {FT}
     c = s.center
-    dx = x - c[1]
-    dy = ndim >= 2 ? (y - c[2]) : zero(dx)
-    dz = ndim >= 3 ? (z - c[3]) : zero(dx)
+    dx = FT(x) - c[1]
+    dy = ndim >= 2 ? (FT(y) - c[2]) : zero(FT)
+    dz = ndim >= 3 ? (FT(z) - c[3]) : zero(FT)
     return (dx * dx + dy * dy + dz * dz) <= s.radius * s.radius
 end
 
@@ -246,12 +254,12 @@ end
     return (s.center - rv, s.center + rv)
 end
 
-@inline function in_expanded_buffer(s::SphereShape, x::Real, y::Real, z::Real, buf::Real, ndim::Integer = 3)::Bool
+@inline function in_expanded_buffer(s::SphereShape{FT}, x::Real, y::Real, z::Real, buf::Real, ndim::Integer = 3)::Bool where {FT}
     c = s.center
-    dx = x - c[1]
-    dy = ndim >= 2 ? (y - c[2]) : zero(dx)
-    dz = ndim >= 3 ? (z - c[3]) : zero(dx)
-    r_exp = s.radius + buf
+    dx = FT(x) - c[1]
+    dy = ndim >= 2 ? (FT(y) - c[2]) : zero(FT)
+    dz = ndim >= 3 ? (FT(z) - c[3]) : zero(FT)
+    r_exp = s.radius + FT(buf)
     return (dx * dx + dy * dy + dz * dz) <= r_exp * r_exp
 end
 
@@ -285,7 +293,7 @@ end
 function CylinderShape(
         center::SVector{3, FT},
         radius::Real,
-        half_height::Real = Inf;
+        half_height::Real = FT(Inf);
         axis = SVector{3, FT}(0, 0, 1),
     ) where {FT <: AbstractFloat}
     a = _axis_svec(FT, axis)
@@ -295,18 +303,19 @@ end
 function CylinderShape(
         center::NTuple{3, Real},
         radius::Real,
-        half_height::Real = Inf;
+        half_height::Union{Nothing, Real} = nothing;
         axis = :z,
-        FT::Type{<:AbstractFloat} = Float64,
+        FT::Type{<:AbstractFloat} = half_height === nothing ? _coord_float_type(center, radius) : _coord_float_type(center, radius, half_height),
     )
     a = _axis_svec(FT, axis)
     c = SVector{3, FT}(FT(center[1]), FT(center[2]), FT(center[3]))
-    return CylinderShape{FT}(c, a, FT(radius), FT(half_height))
+    hh = half_height === nothing ? FT(Inf) : FT(half_height)
+    return CylinderShape{FT}(c, a, FT(radius), hh)
 end
 
-function CylinderShape(r::Real, half_height::Real = Inf; axis = :z)
-    FT = float(promote_type(typeof(r), isinf(half_height) ? Float64 : typeof(half_height)))
-    return CylinderShape(SVector{3, FT}(0, 0, 0), r, half_height; axis = axis)
+function CylinderShape(r::Real, half_height::Real = oftype(float(r), Inf); axis = :z)
+    FT = _coord_float_type(r, half_height)
+    return CylinderShape(zero(SVector{3, FT}), r, half_height; axis = axis)
 end
 
 @inline function signed_distance(s::CylinderShape{FT}, x::Real, y::Real, z::Real) where {FT}
@@ -376,12 +385,12 @@ struct EllipsoidShape{FT <: AbstractFloat} <: AbstractGeoShape
     radii::SVector{3, FT}
 end
 
-function EllipsoidShape(rx::Real, ry::Real, rz::Real; center::Union{Nothing, NTuple{3, Real}, SVector{3, <:Real}} = nothing)
+function EllipsoidShape(rx::Real, ry::Real, rz::Real; center::Union{Nothing, _Point3} = nothing)
     if center === nothing
-        FT = float(promote_type(typeof(rx), typeof(ry), typeof(rz)))
+        FT = _coord_float_type(rx, ry, rz)
         c = zero(SVector{3, FT})
     else
-        FT = float(promote_type(typeof(rx), typeof(ry), typeof(rz), eltype(center)))
+        FT = _coord_float_type(rx, ry, rz, center)
         c = SVector{3, FT}(FT(center[1]), FT(center[2]), FT(center[3]))
     end
     return EllipsoidShape{FT}(c, SVector{3, FT}(FT(rx), FT(ry), FT(rz)))
@@ -390,7 +399,7 @@ end
 function EllipsoidShape(
         center::NTuple{3, Real},
         radii::NTuple{3, Real};
-        FT::Type{<:AbstractFloat} = float(promote_type(eltype(center), eltype(radii))),
+        FT::Type{<:AbstractFloat} = _coord_float_type(center, radii),
     )
     return EllipsoidShape{FT}(
         SVector{3, FT}(FT(center[1]), FT(center[2]), FT(center[3])),
@@ -400,11 +409,12 @@ end
 
 @inline function signed_distance(s::EllipsoidShape{FT}, x::Real, y::Real, z::Real) where {FT}
     p = SVector{3, FT}(FT(x), FT(y), FT(z)) - s.center
-    s0 = p ./ s.radii
+    inv_r = inv.(s.radii)
+    s0 = p .* inv_r
     k0_sq = dot(s0, s0)
     k0_sq == zero(FT) && return -minimum(s.radii)
     k0 = sqrt(k0_sq)
-    s1 = s0 ./ s.radii
+    s1 = s0 .* inv_r
     k1 = sqrt(dot(s1, s1))
     return k0 * (k0 - one(FT)) / k1
 end
@@ -414,21 +424,26 @@ end
     if ndim == 1
         return abs(FT(x) - s.center[1]) - s.radii[1]
     end
-    dx = (FT(x) - s.center[1]) / s.radii[1]
-    dy = (FT(y) - s.center[2]) / s.radii[2]
+    inv_rx = inv(s.radii[1])
+    inv_ry = inv(s.radii[2])
+    dx = (FT(x) - s.center[1]) * inv_rx
+    dy = (FT(y) - s.center[2]) * inv_ry
     k0_sq = dx * dx + dy * dy
     k0_sq == zero(FT) && return -min(s.radii[1], s.radii[2])
     k0 = sqrt(k0_sq)
-    sx = dx / s.radii[1]
-    sy = dy / s.radii[2]
+    sx = dx * inv_rx
+    sy = dy * inv_ry
     k1 = sqrt(sx * sx + sy * sy)
     return k0 * (k0 - one(FT)) / k1
 end
 
 @inline function surface_normal(s::EllipsoidShape{FT}, x::Real, y::Real, z::Real, ndim::Integer = 3) where {FT}
-    gx = (FT(x) - s.center[1]) / (s.radii[1] * s.radii[1])
-    gy = ndim >= 2 ? ((FT(y) - s.center[2]) / (s.radii[2] * s.radii[2])) : zero(FT)
-    gz = ndim >= 3 ? ((FT(z) - s.center[3]) / (s.radii[3] * s.radii[3])) : zero(FT)
+    inv_rx = inv(s.radii[1])
+    inv_ry = inv(s.radii[2])
+    inv_rz = inv(s.radii[3])
+    gx = (FT(x) - s.center[1]) * (inv_rx * inv_rx)
+    gy = ndim >= 2 ? ((FT(y) - s.center[2]) * (inv_ry * inv_ry)) : zero(FT)
+    gz = ndim >= 3 ? ((FT(z) - s.center[3]) * (inv_rz * inv_rz)) : zero(FT)
     nrm = sqrt(gx * gx + gy * gy + gz * gz)
     return nrm > zero(FT) ? SVector{3, FT}(gx / nrm, gy / nrm, gz / nrm) : SVector{3, FT}(one(FT), zero(FT), zero(FT))
 end
@@ -446,12 +461,24 @@ struct ShellShape{FT <: AbstractFloat} <: AbstractGeoShape
     r_outer::FT
 end
 
-function ShellShape(r_inner::Real, r_outer::Real; center::SVector{3, Float64} = SVector(0.0, 0.0, 0.0))
-    return ShellShape{Float64}(center, Float64(r_inner), Float64(r_outer))
+function ShellShape(r_inner::Real, r_outer::Real; center::Union{Nothing, _Point3} = nothing)
+    if center === nothing
+        FT = _coord_float_type(r_inner, r_outer)
+        c = zero(SVector{3, FT})
+    else
+        FT = _coord_float_type(r_inner, r_outer, center)
+        c = SVector{3, FT}(FT(center[1]), FT(center[2]), FT(center[3]))
+    end
+    return ShellShape{FT}(c, FT(r_inner), FT(r_outer))
 end
 
 function ShellShape(center::NTuple{3, Real}, r_inner::Real, r_outer::Real)
-    FT = promote_type(Float64, eltype(center), typeof(r_inner), typeof(r_outer))
+    FT = _coord_float_type(center, r_inner, r_outer)
+    return ShellShape{FT}(SVector{3, FT}(FT(center[1]), FT(center[2]), FT(center[3])), FT(r_inner), FT(r_outer))
+end
+
+function ShellShape(center::SVector{3, T}, r_inner::R1, r_outer::R2) where {T <: Real, R1 <: Real, R2 <: Real}
+    FT = _coord_float_type(center, r_inner, r_outer)
     return ShellShape{FT}(SVector{3, FT}(center), FT(r_inner), FT(r_outer))
 end
 
@@ -468,11 +495,11 @@ end
     return max(r - s.r_outer, s.r_inner - r)
 end
 
-@inline function contains_point(s::ShellShape, x::Real, y::Real, z::Real, ndim::Integer)::Bool
+@inline function contains_point(s::ShellShape{FT}, x::Real, y::Real, z::Real, ndim::Integer = 3)::Bool where {FT}
     c = s.center
-    dx = x - c[1]
-    dy = ndim >= 2 ? (y - c[2]) : zero(dx)
-    dz = ndim >= 3 ? (z - c[3]) : zero(dx)
+    dx = FT(x) - c[1]
+    dy = ndim >= 2 ? (FT(y) - c[2]) : zero(FT)
+    dz = ndim >= 3 ? (FT(z) - c[3]) : zero(FT)
     r2 = dx * dx + dy * dy + dz * dz
     return (s.r_inner * s.r_inner <= r2) && (r2 <= s.r_outer * s.r_outer)
 end
@@ -512,7 +539,7 @@ function ParaboloidShape(
         nose::SVector{3, FT},
         curvature::Real;
         axis = SVector{3, FT}(1, 0, 0),
-        height::Real = Inf,
+        height::Real = FT(Inf),
     ) where {FT <: AbstractFloat}
     a = _axis_svec(FT, axis)
     return ParaboloidShape{FT}(nose, a, FT(curvature), FT(height))
@@ -525,13 +552,13 @@ function ParaboloidShape(
         flare_z::Real,
         height::Real,
     )
-    FT = promote_type(Float64, eltype(nose), eltype(axis_to_tail), typeof(flare_y), typeof(flare_z), typeof(height))
+    FT = _coord_float_type(nose, axis_to_tail, flare_y, flare_z, height)
     flare_y > 0 || throw(ArgumentError("flare_y must be positive, got $flare_y"))
-    a_tail = SVector{3, FT}(axis_to_tail)
+    a_tail = SVector{3, FT}(FT(axis_to_tail[1]), FT(axis_to_tail[2]), FT(axis_to_tail[3]))
     n = norm(a_tail)
     n > zero(FT) || throw(ArgumentError("axis_to_tail must be non-zero"))
     a_out = -(a_tail / n)
-    return ParaboloidShape{FT}(SVector{3, FT}(nose), a_out, inv(FT(flare_y)^2), FT(height))
+    return ParaboloidShape{FT}(SVector{3, FT}(FT(nose[1]), FT(nose[2]), FT(nose[3])), a_out, inv(FT(flare_y)^2), FT(height))
 end
 
 @inline function signed_distance(s::ParaboloidShape{FT}, x::Real, y::Real, z::Real) where {FT}
@@ -604,8 +631,11 @@ end
 @inline signed_distance(s::UnionShape, x::Real, y::Real, z::Real, ndim::Integer) =
     min(signed_distance(s.a, x, y, z, ndim), signed_distance(s.b, x, y, z, ndim))
 
-@inline contains_point(s::UnionShape, x::Real, y::Real, z::Real, ndim::Integer)::Bool =
+@inline contains_point(s::UnionShape, x::Real, y::Real, z::Real, ndim::Integer = 3)::Bool =
     contains_point(s.a, x, y, z, ndim) || contains_point(s.b, x, y, z, ndim)
+
+@inline in_expanded_buffer(s::UnionShape, x::Real, y::Real, z::Real, buf::Real, ndim::Integer = 3)::Bool =
+    in_expanded_buffer(s.a, x, y, z, buf, ndim) || in_expanded_buffer(s.b, x, y, z, buf, ndim)
 
 @inline function surface_normal(s::UnionShape, x::Real, y::Real, z::Real, ndim::Integer = 3)
     da = signed_distance(s.a, x, y, z, ndim)
@@ -636,7 +666,7 @@ end
 @inline signed_distance(s::IntersectionShape, x::Real, y::Real, z::Real, ndim::Integer) =
     max(signed_distance(s.a, x, y, z, ndim), signed_distance(s.b, x, y, z, ndim))
 
-@inline contains_point(s::IntersectionShape, x::Real, y::Real, z::Real, ndim::Integer)::Bool =
+@inline contains_point(s::IntersectionShape, x::Real, y::Real, z::Real, ndim::Integer = 3)::Bool =
     contains_point(s.a, x, y, z, ndim) && contains_point(s.b, x, y, z, ndim)
 
 @inline function surface_normal(s::IntersectionShape, x::Real, y::Real, z::Real, ndim::Integer = 3)

@@ -38,11 +38,11 @@ Return the underlying `AMReX.JlAmrCoreAllocated` hierarchy wrapped by `g`.
 @inline amr_core(g::AbstractAMReXGrid) = g.amr
 
 """
-    ndim_spatial(g::AbstractAMReXGrid{ND}) -> Int
+    ndim_spatial(g::AbstractPlasmaGrid{ND}) -> Int
 
-Return the active spatial dimensionality `ND ∈ {1, 2, 3}` of `g`.
+Return the active spatial dimensionality `ND` of `g`.
 """
-@inline ndim_spatial(::AbstractAMReXGrid{ND}) where {ND} = ND
+@inline ndim_spatial(::AbstractPlasmaGrid{ND}) where {ND} = ND
 
 """
     is_fake_1d(g::AbstractAMReXGrid) -> Bool
@@ -162,28 +162,28 @@ abstract type AbstractTimedObject end
 
 Return the current physical or normalized simulation time of `sim`.
 """
-simulation_time(sim::AbstractPlasmaSimulation) = sim.time
+@inline simulation_time(sim::AbstractPlasmaSimulation) = sim.time
 
 """
     simulation_step(sim::AbstractPlasmaSimulation) -> Integer
 
 Return the current integer time-step counter of `sim`.
 """
-simulation_step(sim::AbstractPlasmaSimulation) = sim.step
+@inline simulation_step(sim::AbstractPlasmaSimulation) = sim.step
 
 """
     grid(sim::AbstractPlasmaSimulation)
 
 Return the underlying spatial or AMR grid object of `sim`.
 """
-grid(sim::AbstractPlasmaSimulation) = sim.grid
+@inline grid(sim::AbstractPlasmaSimulation) = sim.grid
 
 """
     units(sim::AbstractPlasmaSimulation)
 
 Return the unit/normalization system associated with `sim`.
 """
-units(sim::AbstractPlasmaSimulation) = sim.units
+@inline units(sim::AbstractPlasmaSimulation) = sim.units
 
 """
     timer(obj::AbstractTimedObject) -> TimerOutput

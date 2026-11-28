@@ -44,6 +44,7 @@ end
         end
 
         sim = DummySim(1.25, 4, DummyGrid(), DummyUnit())
+        @test ndim_spatial(DummyGrid()) == 2
         @test simulation_time(sim) == 1.25
         @test simulation_step(sim) == 4
         @test grid(sim) === sim.grid
@@ -98,6 +99,26 @@ end
         @test !Bit.is_fluid(m)
         m = Bit.clear_bit(m, Bit.SOLID)
         @test Bit.is_fluid(m)
+
+        # Generic Signed (Int64) & Unsigned (UInt64) bit operations
+        s64 = Int64(0)
+        s64 = Bit.set_owner(s64)
+        @test s64 isa Int64
+        @test Bit.is_owner(s64)
+        @test Bit.is_leaf(s64)
+        @test Bit.is_true_leaf(s64)
+        s64 = Bit.set_body(s64)
+        @test Bit.is_leaf(s64) && !Bit.is_true_leaf(s64)
+        s64 = Bit.set_refined(s64)
+        @test !Bit.is_leaf(s64)
+
+        m64 = UInt64(0)
+        m64 = Bit.set_bit(m64, Bit.SOLID)
+        @test m64 isa UInt64
+        @test Bit.is_solid(m64) && !Bit.is_fluid(m64)
+        @test Bit.is_true_leaf(m64)
+        m64 = Bit.set_bit(m64, Bit.REFINED)
+        @test !Bit.is_leaf(m64) && !Bit.is_true_leaf(m64)
     end
 
     @testset "AbstractGeoShape & Concrete SDF Shapes" begin
@@ -223,23 +244,44 @@ end
         @test ell_n ≈ ell_g / hypot(ell_g[1], ell_g[2], ell_g[3])
         @test surface_normal(ell, 0.0, 0.0, 0.0) == SVector(1.0, 0.0, 0.0)
 
-        # Float32 precision-aware checks
-        sph32 = SphereShape{Float32}(SVector{3, Float32}(0, 0, 0), 1.5f0)
-        box32 = BoxShape{Float32}(SVector{3, Float32}(0, 0, 0), SVector{3, Float32}(1, 2, 3))
+        # Float32 precision-aware checks across all constructors & heterogeneous tuples
+        sph32 = SphereShape(1.5f0)
+        sph32_c = SphereShape((0.0f0, 0.0f0, 0.0f0), 1.5f0)
+        sph32_sv = SphereShape(SVector(0.0f0, 0.0f0, 0.0f0), 1.5f0)
+        box32 = BoxShape(0.0f0, 0.0f0, 0.0f0, 1.0f0, 2.0f0, 3.0f0)
+        box32_lh = BoxShape((-1.0f0, -2.0f0, -3.0f0), (1.0f0, 2.0f0, 3.0f0))
+        box_het = BoxShape((-1, -2.0f0, -3), (1.0f0, 2, 3))
+        cyl32 = CylinderShape(1.0f0)
+        cyl32_fin = CylinderShape((0.0f0, 0.0f0, 0.0f0), 1.0f0, 2.0f0)
+        cyl32_inf = CylinderShape((0.0f0, 0.0f0, 0.0f0), 1.0f0)
+        shell32 = ShellShape(0.5f0, 1.5f0)
+        shell32_t = ShellShape((0.0f0, 0.0f0, 0.0f0), 0.5f0, 1.5f0)
+        shell32_sv = ShellShape(SVector(0.0f0, 0.0f0, 0.0f0), 0.5f0, 1.5f0)
         ell32 = EllipsoidShape(2.0f0, 1.0f0, 1.0f0)
+        par32 = ParaboloidShape((0.0f0, 0.0f0, 0.0f0), (1.0f0, 0.0f0, 0.0f0), 1.0f0, 1.0f0, 4.0f0)
+        @test sph32 isa SphereShape{Float32} && sph32_c isa SphereShape{Float32} && sph32_sv isa SphereShape{Float32}
+        @test box32 isa BoxShape{Float32} && box32_lh isa BoxShape{Float32} && box_het isa BoxShape{Float32}
+        @test cyl32 isa CylinderShape{Float32} && cyl32_fin isa CylinderShape{Float32} && cyl32_inf isa CylinderShape{Float32}
+        @test shell32 isa ShellShape{Float32} && shell32_t isa ShellShape{Float32} && shell32_sv isa ShellShape{Float32}
+        @test ell32 isa EllipsoidShape{Float32} && par32 isa ParaboloidShape{Float32}
         @test surface_normal(sph32, 2.0f0, 0.0f0, 0.0f0) === SVector{3, Float32}(1.0f0, 0.0f0, 0.0f0)
         @test surface_normal(box32, 2.0f0, 0.5f0, 0.0f0) === SVector{3, Float32}(1.0f0, 0.0f0, 0.0f0)
         @test eltype(surface_normal(ell32, 2.0f0, 0.5f0, 0.0f0)) === Float32
+        @test contains_point(sph32, (0.5f0, 0.0f0, 0.0f0))
+        @test @inferred(signed_distance(box32, (0.0f0, 0.0f0, 0.0f0))) isa Float32
 
-        # Zero allocations for all isbits operations
+        # Zero allocations for all isbits operations (including 4-arg contains_point & UnionShape in_expanded_buffer)
         for sh in (box, sph, shell, cyl, ell, par_cap, u, inter, diff_sh)
             @test (@allocated signed_distance(sh, 1.5, 0.2, -0.3)) == 0
+            @test (@allocated contains_point(sh, 0.5, 0.2, 0.0)) == 0
             @test (@allocated contains_point(sh, 0.5, 0.2, 0.0, 2)) == 0
             @test (@allocated surface_normal(sh, 1.5, 0.2, -0.3)) == 0
             @test (@allocated bounding_box(sh)) == 0
+            @test (@allocated in_expanded_buffer(sh, 1.1, 0.2, 0.0, 0.25, 2)) == 0
         end
-        @test (@allocated in_expanded_buffer(box, 1.1, 0.2, 0.0, 0.25, 2)) == 0
-        @test (@allocated in_expanded_buffer(sph, 1.1, 0.2, 0.0, 0.25, 2)) == 0
+        @test in_expanded_buffer(u, -1.6, 0.0, 0.0, 0.25)
+        @test (@allocated in_expanded_buffer(u, -1.6, 0.0, 0.0, 0.25)) == 0
+        @test @inferred((s -> s.lo)(box)) == (-1.0, -2.0, -3.0)
     end
 
     @testset "AbstractCallback" begin
