@@ -1,10 +1,14 @@
 module LingXiaoBaseAMReXExt
 
-using AMReX: AMReX, cell_center
+using AMReX: AMReX
 using LingXiaoBase: AbstractAMReXGrid, AbstractGeoShape, Bit, amr_core, bounding_box,
     contains_point, is_fake_1d, is_fake_2d
+using StaticArrays: SVector
 import LingXiaoBase: cell_volume, inv_cell_volume, mark_refined_cells!, register_refine_shape!,
     total_spatial_cells, update_cell_status!, update_node_status!
+
+@inline _to_ntuple3(c::NTuple{3, Real}) = (Float64(c[1]), Float64(c[2]), Float64(c[3]))
+@inline _to_ntuple3(c::SVector{3, <:Real}) = (Float64(c[1]), Float64(c[2]), Float64(c[3]))
 
 # Forwarding AMReX hierarchy & allocation accessors owned by AbstractAMReXGrid (zero piracy)
 @inline AMReX.finest_level(g::AbstractAMReXGrid)::Int = Int(AMReX.finest_level(amr_core(g)))
@@ -35,41 +39,41 @@ end
 @inline function AMReX.allocate_cell_mf(
         g::AbstractAMReXGrid, lev::Integer, ncomp::Integer,
         nghost::Union{Integer, NTuple{3, Integer}} = 0;
-        init_val::Float64 = 0.0,
+        init_val::Real = 0.0,
     )::AMReX.JlMultiFabAllocated
-    return AMReX.allocate_cell_mf(amr_core(g), lev, ncomp, nghost; init_val = init_val)
+    return AMReX.allocate_cell_mf(amr_core(g), lev, ncomp, nghost; init_val = Float64(init_val))
 end
 
 @inline function AMReX.allocate_face_mf(
         g::AbstractAMReXGrid, lev::Integer, dir::Integer, ncomp::Integer,
         nghost::Union{Integer, NTuple{3, Integer}} = 0;
-        init_val::Float64 = 0.0,
+        init_val::Real = 0.0,
     )::AMReX.JlMultiFabAllocated
-    return AMReX.allocate_face_mf(amr_core(g), lev, dir, ncomp, nghost; init_val = init_val)
+    return AMReX.allocate_face_mf(amr_core(g), lev, dir, ncomp, nghost; init_val = Float64(init_val))
 end
 
 @inline function AMReX.allocate_node_mf(
         g::AbstractAMReXGrid, lev::Integer, ncomp::Integer,
         nghost::Union{Integer, NTuple{3, Integer}} = 0;
-        init_val::Float64 = 0.0,
+        init_val::Real = 0.0,
     )::AMReX.JlMultiFabAllocated
-    return AMReX.allocate_node_mf(amr_core(g), lev, ncomp, nghost; init_val = init_val)
+    return AMReX.allocate_node_mf(amr_core(g), lev, ncomp, nghost; init_val = Float64(init_val))
 end
 
 @inline function AMReX.allocate_cell_imf(
         g::AbstractAMReXGrid, lev::Integer, ncomp::Integer,
         nghost::Union{Integer, NTuple{3, Integer}} = 0;
-        init_val::Int32 = Int32(0),
+        init_val::Integer = Int32(0),
     )::AMReX.JliMultiFabAllocated
-    return AMReX.allocate_cell_imf(amr_core(g), lev, ncomp, nghost; init_val = init_val)
+    return AMReX.allocate_cell_imf(amr_core(g), lev, ncomp, nghost; init_val = Int32(init_val))
 end
 
 @inline function AMReX.allocate_node_imf(
         g::AbstractAMReXGrid, lev::Integer, ncomp::Integer,
         nghost::Union{Integer, NTuple{3, Integer}} = 0;
-        init_val::Int32 = Int32(0),
+        init_val::Integer = Int32(0),
     )::AMReX.JliMultiFabAllocated
-    return AMReX.allocate_node_imf(amr_core(g), lev, ncomp, nghost; init_val = init_val)
+    return AMReX.allocate_node_imf(amr_core(g), lev, ncomp, nghost; init_val = Int32(init_val))
 end
 
 @inline function AMReX.checkout_scratch_mf!(
@@ -79,10 +83,11 @@ end
         ncomp::Integer,
         nghost::Union{Integer, NTuple{3, Integer}} = 0;
         dirs::NTuple{3, Bool} = (false, false, false),
-        init_val::Union{Nothing, Float64} = nothing,
+        init_val::Union{Nothing, Real} = nothing,
     )::AMReX.JlMultiFabAllocated
+    iv = init_val === nothing ? nothing : Float64(init_val)
     return AMReX.checkout_scratch_mf!(
-        pool, amr_core(g), lev, ncomp, nghost; dirs = dirs, init_val = init_val,
+        pool, amr_core(g), lev, ncomp, nghost; dirs = dirs, init_val = iv,
     )
 end
 
@@ -94,10 +99,11 @@ end
         ncomp::Integer,
         nghost::Union{Integer, NTuple{3, Integer}} = 0;
         dirs::NTuple{3, Bool} = (false, false, false),
-        init_val::Union{Nothing, Float64} = nothing,
+        init_val::Union{Nothing, Real} = nothing,
     )
+    iv = init_val === nothing ? nothing : Float64(init_val)
     return AMReX.with_scratch_mf!(
-        f, pool, amr_core(g), lev, ncomp, nghost; dirs = dirs, init_val = init_val,
+        f, pool, amr_core(g), lev, ncomp, nghost; dirs = dirs, init_val = iv,
     )
 end
 
@@ -111,7 +117,7 @@ function AMReX.write_plotfile(
     )
     nlev = length(mfs)
     geoms = [AMReX.geometry(g, lev) for lev in 0:(nlev - 1)]
-    vnames = String.(varnames)
+    vnames = varnames isa Vector{String} ? varnames : String.(varnames)
     if nlev == 1
         st = step isa Integer ? Int(step) : Int(step[1])
         return AMReX.write_plotfile(filename, mfs[1], geoms[1]; varnames = vnames, time = time, step = st)
@@ -157,21 +163,104 @@ end
         fake_2d::Bool,
         use_body::Bool,
         body_center::NTuple{3, Float64},
-        body_radius::Float64,
-        body_shape::Union{Nothing, AbstractGeoShape},
+        brad2::Float64,
+        body_shape::BS,
         strict_lt::Bool,
-    )::Bool
+    )::Bool where {BS <: Union{Nothing, AbstractGeoShape}}
     use_body || return false
     if body_shape !== nothing
-        zc = fake_2d ? body_center[3] : z
-        return contains_point(body_shape, x, y, zc)
+        return contains_point(body_shape, x, y, z, fake_2d ? 2 : 3)
     end
     dx = x - body_center[1]
     dy = y - body_center[2]
     dz = fake_2d ? 0.0 : (z - body_center[3])
     r2 = dx * dx + dy * dy + dz * dz
-    brad2 = body_radius * body_radius
     return strict_lt ? (r2 < brad2) : (r2 <= brad2)
+end
+
+@inline function _fill_valid_imf!(arr, rx, ry, rz, val::Int32)
+    @inbounds for k in rz, j in ry, i in rx
+        arr[i, j, k, 1] = val
+    end
+    return nothing
+end
+
+function _update_cell_status_fab!(
+        arr,
+        rx, ry, rz,
+        dlo::NTuple{3, Int},
+        dhi::NTuple{3, Int},
+        plo::NTuple{3, Float64},
+        dx::NTuple{3, Float64},
+        is_periodic::NTuple{3, Bool},
+        is_fake_2d::Bool,
+        ignore_fake2d_z::Bool,
+        mark_edges_and_new::Bool,
+        use_body::Bool,
+        bcenter::NTuple{3, Float64},
+        brad2::Float64,
+        body_shape::BS,
+    ) where {BS <: Union{Nothing, AbstractGeoShape}}
+    vlo = (first(rx), first(ry), first(rz))
+    vhi = (last(rx), last(ry), last(rz))
+    ax, ay, az = axes(arr, 1), axes(arr, 2), axes(arr, 3)
+
+    @inbounds for k in az
+        in_valid_k = !mark_edges_and_new || (vlo[3] <= k <= vhi[3])
+        out_z = !(ignore_fake2d_z || is_periodic[3]) && (k < dlo[3] || k > dhi[3])
+        edge_z = mark_edges_and_new && !is_fake_2d && !is_periodic[3] && (k == dlo[3] || k == dhi[3])
+        zc = plo[3] + (k + 0.5) * dx[3]
+        for j in ay
+            in_valid_jk = in_valid_k && (!mark_edges_and_new || (vlo[2] <= j <= vhi[2]))
+            out_yz = out_z || (!is_periodic[2] && (j < dlo[2] || j > dhi[2]))
+            edge_yz = edge_z || (mark_edges_and_new && !is_periodic[2] && (j == dlo[2] || j == dhi[2]))
+            yc = plo[2] + (j + 0.5) * dx[2]
+            for i in ax
+                s = arr[i, j, k, 1]
+                if mark_edges_and_new
+                    in_valid = in_valid_jk && (vlo[1] <= i <= vhi[1])
+                    in_valid || (s = Bit.remove_owner(s))
+                end
+
+                out_xyz = out_yz || (!is_periodic[1] && (i < dlo[1] || i > dhi[1]))
+                if out_xyz
+                    s = Bit.set_domain_boundary(s)
+                    if mark_edges_and_new
+                        s = Bit.set_lev_boundary(s)
+                    end
+                elseif mark_edges_and_new
+                    is_edge = edge_yz || (!is_periodic[1] && (i == dlo[1] || i == dhi[1]))
+                    is_edge && (s = Bit.set_domain_edge(s))
+                end
+
+                if use_body
+                    xc = plo[1] + (i + 0.5) * dx[1]
+                    if _point_in_body(xc, yc, zc, is_fake_2d, true, bcenter, brad2, body_shape, mark_edges_and_new)
+                        s = Bit.set_body(s)
+                    end
+                end
+                arr[i, j, k, 1] = s
+            end
+        end
+    end
+
+    if mark_edges_and_new
+        k_off = is_fake_2d ? 0 : 1
+        @inbounds for k in rz, j in ry, i in rx
+            st = arr[i, j, k, 1]
+            has_lev_bny_nbr = false
+            all_body_nbr = Bit.is_body(st)
+            for dk in (-k_off):k_off, dj in -1:1, di in -1:1
+                nst = arr[i + di, j + dj, k + dk, 1]
+                Bit.is_lev_boundary(nst) && (has_lev_bny_nbr = true)
+                Bit.is_body(nst) || (all_body_nbr = false)
+            end
+            has_lev_bny_nbr && (st = Bit.set_lev_edge(st))
+            all_body_nbr && (st = Bit.set_body_interior(st))
+            arr[i, j, k, 1] = st
+        end
+    end
+    return nothing
 end
 
 function update_cell_status!(
@@ -180,8 +269,8 @@ function update_cell_status!(
         is_periodic::NTuple{3, Bool};
         is_fake_2d::Bool = false,
         use_body::Bool = false,
-        body_center::NTuple{3, Float64} = (0.0, 0.0, 0.0),
-        body_radius::Float64 = 0.0,
+        body_center::Union{NTuple{3, Real}, SVector{3, <:Real}} = (0.0, 0.0, 0.0),
+        body_radius::Real = 0.0,
         body_shape::Union{Nothing, AbstractGeoShape} = nothing,
         mark_edges_and_new::Bool = false,
     )
@@ -191,20 +280,17 @@ function update_cell_status!(
     dhi = (last(rx_dom), last(ry_dom), last(rz_dom))
     plo = AMReX.prob_lo_tuple(geom)
     dx = AMReX.cell_sizes(geom)
+    bcenter = _to_ntuple3(body_center)
+    brad = Float64(body_radius)
+    brad2 = brad * brad
 
-    init_ghost = Bit.set_lev_boundary(Int32(0))
-    init_valid = Bit.set_owner(Int32(0))
-    if mark_edges_and_new
-        init_ghost = Bit.set_new(init_ghost)
-        init_valid = Bit.set_new(init_valid)
-    end
+    init_ghost = mark_edges_and_new ? Bit.set_new(Bit.set_lev_boundary(Int32(0))) : Bit.set_lev_boundary(Int32(0))
+    init_valid = mark_edges_and_new ? Bit.set_new(Bit.set_owner(Int32(0))) : Bit.set_owner(Int32(0))
     AMReX.set_val!(cs, init_ghost)
 
     AMReX.each_fab(cs) do _, vbx, arr
         rx, ry, rz = AMReX.bounds(vbx)
-        @inbounds for k in rz, j in ry, i in rx
-            arr[i, j, k, 1] = init_valid
-        end
+        _fill_valid_imf!(arr, rx, ry, rz, init_valid)
     end
 
     AMReX.fill_boundary!(cs, geom)
@@ -212,59 +298,97 @@ function update_cell_status!(
     ignore_fake2d_z = is_fake_2d && mark_edges_and_new
     AMReX.each_fab(cs) do _, vbx, arr
         rx, ry, rz = AMReX.bounds(vbx)
-        vlo = (first(rx), first(ry), first(rz))
-        vhi = (last(rx), last(ry), last(rz))
-        ax, ay, az = axes(arr, 1), axes(arr, 2), axes(arr, 3)
+        _update_cell_status_fab!(
+            arr, rx, ry, rz, dlo, dhi, plo, dx, is_periodic,
+            is_fake_2d, ignore_fake2d_z, mark_edges_and_new,
+            use_body, bcenter, brad2, body_shape,
+        )
+    end
+    return cs
+end
 
-        @inbounds for k in az, j in ay, i in ax
-            s = arr[i, j, k, 1]
-            if mark_edges_and_new
-                in_valid = (vlo[1] <= i <= vhi[1]) && (vlo[2] <= j <= vhi[2]) && (vlo[3] <= k <= vhi[3])
-                in_valid || (s = Bit.remove_owner(s))
-            end
+function _update_node_status_fab!(
+        arr,
+        rx, ry, rz,
+        dlo::NTuple{3, Int},
+        dhi::NTuple{3, Int},
+        plo::NTuple{3, Float64},
+        dx::NTuple{3, Float64},
+        is_periodic::NTuple{3, Bool},
+        is_fake_2d::Bool,
+        use_body::Bool,
+        bcenter::NTuple{3, Float64},
+        brad2::Float64,
+        body_shape::BS,
+    ) where {BS <: Union{Nothing, AbstractGeoShape}}
+    vlo = (first(rx), first(ry), first(rz))
+    vhi = (last(rx), last(ry), last(rz))
+    frx, fry, frz = axes(arr, 1), axes(arr, 2), axes(arr, 3)
 
-            out_x = !is_periodic[1] && (i < dlo[1] || i > dhi[1])
-            out_y = !is_periodic[2] && (j < dlo[2] || j > dhi[2])
-            out_z = !(ignore_fake2d_z || is_periodic[3]) && (k < dlo[3] || k > dhi[3])
-            if out_x || out_y || out_z
-                s = Bit.set_domain_boundary(s)
-                if mark_edges_and_new
-                    s = Bit.set_lev_boundary(s)
-                end
-            elseif mark_edges_and_new
-                is_edge = (!is_periodic[1] && (i == dlo[1] || i == dhi[1])) ||
-                    (!is_periodic[2] && (j == dlo[2] || j == dhi[2])) ||
-                    (!is_fake_2d && !is_periodic[3] && (k == dlo[3] || k == dhi[3]))
-                is_edge && (s = Bit.set_domain_edge(s))
-            end
-
-            if use_body
-                xc, yc, zc = cell_center(plo, dx, i, j, k)
-                if _point_in_body(xc, yc, zc, is_fake_2d, true, body_center, body_radius, body_shape, mark_edges_and_new)
-                    s = Bit.set_body(s)
-                end
-            end
-            arr[i, j, k, 1] = s
-        end
-
-        if mark_edges_and_new
-            k_off = is_fake_2d ? 0 : 1
-            @inbounds for k in rz, j in ry, i in rx
+    @inbounds for k in frz
+        in_valid_k = (vlo[3] <= k <= vhi[3])
+        owned_z_base = is_fake_2d ? (k == dlo[3]) : ((k < vhi[3]) || (!is_periodic[3] && k == dhi[3]))
+        per_excl_k = (is_fake_2d && k > dlo[3]) || (!is_fake_2d && is_periodic[3] && k == dhi[3])
+        is_dom_bny_k = !is_fake_2d && !is_periodic[3] && (k < dlo[3] || k > dhi[3])
+        is_dom_edge_k = !is_fake_2d && !is_periodic[3] && (k == dlo[3] || k == dhi[3])
+        zn = is_fake_2d ? bcenter[3] : (plo[3] + k * dx[3])
+        for j in fry
+            in_valid_jk = in_valid_k && (vlo[2] <= j <= vhi[2])
+            owned_y_base = (j < vhi[2]) || (!is_periodic[2] && j == dhi[2])
+            per_excl_jk = per_excl_k || (is_periodic[2] && j == dhi[2])
+            is_dom_bny_jk = is_dom_bny_k || (!is_periodic[2] && (j < dlo[2] || j > dhi[2]))
+            is_dom_edge_jk = is_dom_edge_k || (!is_periodic[2] && (j == dlo[2] || j == dhi[2]))
+            yn = plo[2] + j * dx[2]
+            for i in frx
                 st = arr[i, j, k, 1]
-                has_lev_bny_nbr = false
-                all_body_nbr = Bit.is_body(st)
-                for dk in (-k_off):k_off, dj in -1:1, di in -1:1
-                    nst = arr[i + di, j + dj, k + dk, 1]
-                    Bit.is_lev_boundary(nst) && (has_lev_bny_nbr = true)
-                    Bit.is_body(nst) || (all_body_nbr = false)
+                in_valid = in_valid_jk && (vlo[1] <= i <= vhi[1])
+                is_unique_owner = if in_valid && !per_excl_jk && !(is_periodic[1] && i == dhi[1])
+                    owned_x = (i < vhi[1]) || (!is_periodic[1] && i == dhi[1]) || Bit.is_lev_boundary(arr[i + 1, j, k, 1])
+                    owned_y = owned_y_base || Bit.is_lev_boundary(arr[i, j + 1, k, 1])
+                    owned_z = owned_z_base || (!is_fake_2d && Bit.is_lev_boundary(arr[i, j, k + 1, 1]))
+                    owned_x && owned_y && owned_z
+                else
+                    false
                 end
-                has_lev_bny_nbr && (st = Bit.set_lev_edge(st))
-                all_body_nbr && (st = Bit.set_body_interior(st))
+                is_unique_owner || (st = Bit.remove_owner(st))
+
+                is_dom_bny = is_dom_bny_jk || (!is_periodic[1] && (i < dlo[1] || i > dhi[1]))
+                if is_dom_bny
+                    st = Bit.set_domain_boundary(st)
+                    st = Bit.set_lev_boundary(st)
+                else
+                    is_dom_edge = is_dom_edge_jk || (!is_periodic[1] && (i == dlo[1] || i == dhi[1]))
+                    is_dom_edge && (st = Bit.set_domain_edge(st))
+                end
+
+                if use_body
+                    xn = plo[1] + i * dx[1]
+                    if _point_in_body(xn, yn, zn, is_fake_2d, true, bcenter, brad2, body_shape, true)
+                        st = Bit.set_body(st)
+                    end
+                end
                 arr[i, j, k, 1] = st
             end
         end
     end
-    return cs
+
+    k_off = is_fake_2d ? 0 : 1
+    @inbounds for k in rz, j in ry, i in rx
+        st = arr[i, j, k, 1]
+        if !Bit.is_lev_boundary(st)
+            has_lev_bny_nbr = false
+            all_body_nbr = Bit.is_body(st)
+            for dk in (-k_off):k_off, dj in -1:1, di in -1:1
+                nst = arr[i + di, j + dj, k + dk, 1]
+                Bit.is_lev_boundary(nst) && (has_lev_bny_nbr = true)
+                Bit.is_body(nst) || (all_body_nbr = false)
+            end
+            has_lev_bny_nbr && (st = Bit.set_lev_edge(st))
+            all_body_nbr && (st = Bit.set_body_interior(st))
+            arr[i, j, k, 1] = st
+        end
+    end
+    return nothing
 end
 
 function update_node_status!(
@@ -273,8 +397,8 @@ function update_node_status!(
         is_periodic::NTuple{3, Bool};
         is_fake_2d::Bool = false,
         use_body::Bool = false,
-        body_center::NTuple{3, Float64} = (0.0, 0.0, 0.0),
-        body_radius::Float64 = 0.0,
+        body_center::Union{NTuple{3, Real}, SVector{3, <:Real}} = (0.0, 0.0, 0.0),
+        body_radius::Real = 0.0,
         body_shape::Union{Nothing, AbstractGeoShape} = nothing,
     )
     dom = AMReX.domain(geom)
@@ -283,6 +407,9 @@ function update_node_status!(
     dhi = (last(rx_dom) + 1, last(ry_dom) + 1, last(rz_dom) + 1)
     plo = AMReX.prob_lo_tuple(geom)
     dx = AMReX.cell_sizes(geom)
+    bcenter = _to_ntuple3(body_center)
+    brad = Float64(body_radius)
+    brad2 = brad * brad
 
     init_ghost = Bit.set_new(Bit.set_lev_boundary(Int32(0)))
     init_valid = Bit.set_owner(Bit.set_new(Int32(0)))
@@ -290,74 +417,52 @@ function update_node_status!(
 
     AMReX.each_fab(ns) do _, vbx, arr
         rx, ry, rz = AMReX.bounds(vbx)
-        @inbounds for k in rz, j in ry, i in rx
-            arr[i, j, k, 1] = init_valid
-        end
+        _fill_valid_imf!(arr, rx, ry, rz, init_valid)
     end
 
     AMReX.fill_boundary!(ns, geom)
 
     AMReX.each_fab(ns) do _, vbx, arr
         rx, ry, rz = AMReX.bounds(vbx)
-        vlo = (first(rx), first(ry), first(rz))
-        vhi = (last(rx), last(ry), last(rz))
-        frx, fry, frz = axes(arr, 1), axes(arr, 2), axes(arr, 3)
+        _update_node_status_fab!(
+            arr, rx, ry, rz, dlo, dhi, plo, dx, is_periodic,
+            is_fake_2d, use_body, bcenter, brad2, body_shape,
+        )
+    end
+    return ns
+end
 
-        @inbounds for k in frz, j in fry, i in frx
-            st = arr[i, j, k, 1]
-            in_valid = (vlo[1] <= i <= vhi[1]) && (vlo[2] <= j <= vhi[2]) && (vlo[3] <= k <= vhi[3])
-            owned_x = !in_valid ? false : ((i < vhi[1]) || (!is_periodic[1] && i == dhi[1]) || Bit.is_lev_boundary(arr[i + 1, j, k, 1]))
-            owned_y = !in_valid ? false : ((j < vhi[2]) || (!is_periodic[2] && j == dhi[2]) || Bit.is_lev_boundary(arr[i, j + 1, k, 1]))
-            owned_z = !in_valid ? false : (is_fake_2d ? (k == dlo[3]) : ((k < vhi[3]) || (!is_periodic[3] && k == dhi[3]) || Bit.is_lev_boundary(arr[i, j, k + 1, 1])))
-            is_unique_owner = in_valid && owned_x && owned_y && owned_z &&
-                !(is_periodic[1] && i == dhi[1]) &&
-                !(is_periodic[2] && j == dhi[2]) &&
-                !(is_fake_2d && k > dlo[3]) &&
-                !(!is_fake_2d && is_periodic[3] && k == dhi[3])
-            is_unique_owner || (st = Bit.remove_owner(st))
-
-            is_dom_bny = (!is_periodic[1] && (i < dlo[1] || i > dhi[1])) ||
-                (!is_periodic[2] && (j < dlo[2] || j > dhi[2])) ||
-                (!is_fake_2d && !is_periodic[3] && (k < dlo[3] || k > dhi[3]))
-            if is_dom_bny
-                st = Bit.set_domain_boundary(st)
-                st = Bit.set_lev_boundary(st)
-            else
-                is_dom_edge = (!is_periodic[1] && (i == dlo[1] || i == dhi[1])) ||
-                    (!is_periodic[2] && (j == dlo[2] || j == dhi[2])) ||
-                    (!is_fake_2d && !is_periodic[3] && (k == dlo[3] || k == dhi[3]))
-                is_dom_edge && (st = Bit.set_domain_edge(st))
-            end
-
-            if use_body
-                xn = plo[1] + i * dx[1]
-                yn = plo[2] + j * dx[2]
-                zn = is_fake_2d ? body_center[3] : (plo[3] + k * dx[3])
-                if _point_in_body(xn, yn, zn, is_fake_2d, true, body_center, body_radius, body_shape, true)
-                    st = Bit.set_body(st)
+function _mark_refined_fab!(arr, rx, ry, rz, fba, rrx::Int, rry::Int, rrz::Int, fake_2d::Bool)
+    @inbounds for k in rz
+        fk = Int32(fake_2d ? k : k * rrz)
+        for j in ry
+            fj = Int32(j * rry)
+            for i in rx
+                fi = Int32(i * rrx)
+                if AMReX.contains_cell(fba, fi, fj, fk)
+                    arr[i, j, k, 1] = Bit.set_refined(arr[i, j, k, 1])
                 end
-            end
-            arr[i, j, k, 1] = st
-        end
-
-        k_off = is_fake_2d ? 0 : 1
-        @inbounds for k in rz, j in ry, i in rx
-            st = arr[i, j, k, 1]
-            if !Bit.is_lev_boundary(st)
-                has_lev_bny_nbr = false
-                all_body_nbr = Bit.is_body(st)
-                for dk in (-k_off):k_off, dj in -1:1, di in -1:1
-                    nst = arr[i + di, j + dj, k + dk, 1]
-                    Bit.is_lev_boundary(nst) && (has_lev_bny_nbr = true)
-                    Bit.is_body(nst) || (all_body_nbr = false)
-                end
-                has_lev_bny_nbr && (st = Bit.set_lev_edge(st))
-                all_body_nbr && (st = Bit.set_body_interior(st))
-                arr[i, j, k, 1] = st
             end
         end
     end
-    return ns
+    return nothing
+end
+
+function _mark_refined_nbrs_fab!(arr, rx, ry, rz, k_off::Int)
+    @inbounds for k in rz, j in ry, i in rx
+        st = arr[i, j, k, 1]
+        if !Bit.is_refined(st)
+            has_ref = false
+            for dk in (-k_off):k_off, dj in -1:1, di in -1:1
+                if Bit.is_refined(arr[i + di, j + dj, k + dk, 1])
+                    has_ref = true
+                    break
+                end
+            end
+            has_ref && (arr[i, j, k, 1] = Bit.set_refined_neighbour(st))
+        end
+    end
+    return nothing
 end
 
 function mark_refined_cells!(
@@ -374,14 +479,7 @@ function mark_refined_cells!(
         rrx, rry, rrz = Int(rr[1]), Int(rr[2]), Int(rr[3])
         AMReX.each_fab(cs) do _, vbx, arr
             rx, ry, rz = AMReX.bounds(vbx)
-            @inbounds for k in rz, j in ry, i in rx
-                fi = i * rrx
-                fj = j * rry
-                fk = fake_2d ? k : k * rrz
-                if AMReX.contains_cell(fba, Int32(fi), Int32(fj), Int32(fk))
-                    arr[i, j, k, 1] = Bit.set_refined(arr[i, j, k, 1])
-                end
-            end
+            _mark_refined_fab!(arr, rx, ry, rz, fba, rrx, rry, rrz, fake_2d)
         end
         geom = AMReX.geometry(g, lev)
         AMReX.fill_boundary!(cs, geom)
@@ -390,19 +488,7 @@ function mark_refined_cells!(
             k_off = fake_2d ? 0 : 1
             AMReX.each_fab(cs) do _, vbx, arr
                 rx, ry, rz = AMReX.bounds(vbx)
-                @inbounds for k in rz, j in ry, i in rx
-                    st = arr[i, j, k, 1]
-                    if !Bit.is_refined(st)
-                        has_ref = false
-                        for dk in (-k_off):k_off, dj in -1:1, di in -1:1
-                            if Bit.is_refined(arr[i + di, j + dj, k + dk, 1])
-                                has_ref = true
-                                break
-                            end
-                        end
-                        has_ref && (arr[i, j, k, 1] = Bit.set_refined_neighbour(st))
-                    end
-                end
+                _mark_refined_nbrs_fab!(arr, rx, ry, rz, k_off)
             end
             AMReX.fill_boundary!(cs, geom)
         end

@@ -531,13 +531,34 @@ _cpd_3d(nr, gN) = compute_process_dims(nr, 3, gN)
                 cs0, AMReX.geometry(g, 0), (true, false, true);
                 is_fake_2d = true, mark_edges_and_new = true,
             )
+            @test (@allocated update_cell_status!(
+                cs0, AMReX.geometry(g, 0), (true, false, true);
+                is_fake_2d = true, mark_edges_and_new = true,
+            )) <= 64
+
             update_cell_status!(
                 cs1, AMReX.geometry(g, 1), (true, false, true);
                 is_fake_2d = true, use_body = true,
-                body_center = (0.0, 0.0, 0.5), body_radius = 1.0,
+                body_center = SVector(0.0, 0.0, 0.5), body_radius = 1.0f0,
                 mark_edges_and_new = true,
             )
             mark_refined_cells!([cs0, cs1], g; mark_neighbours = true)
+
+            # body_shape with non-origin center in fake_2d mode (without passing body_center)
+            cs_sh = AMReX.allocate_cell_imf(g, 0, 1, 1; init_val = 0)
+            sh_body = SphereShape((1.0, 1.0, 5.0), 1.0)
+            update_cell_status!(
+                cs_sh, AMReX.geometry(g, 0), (true, false, true);
+                is_fake_2d = true, use_body = true, body_shape = sh_body, mark_edges_and_new = true,
+            )
+            n_body_sh = 0
+            AMReX.each_fab(cs_sh) do _, vbx, arr
+                rx, ry, rz = AMReX.bounds(vbx)
+                for k in rz, j in ry, i in rx
+                    Bit.is_body(arr[i, j, k, 1]) && (n_body_sh += 1)
+                end
+            end
+            @test n_body_sh > 0
 
             n_ref = 0
             AMReX.each_fab(cs0) do _, vbx, arr
@@ -550,6 +571,7 @@ _cpd_3d(nr, gN) = compute_process_dims(nr, 3, gN)
 
             ns0 = AMReX.allocate_node_imf(g, 0, 1, 1)
             update_node_status!(ns0, AMReX.geometry(g, 0), (true, false, true); is_fake_2d = true)
+            @test (@allocated update_node_status!(ns0, AMReX.geometry(g, 0), (true, false, true); is_fake_2d = true)) <= 64
             n_owned = 0
             AMReX.each_fab(ns0) do _, vbx, arr
                 rx, ry, rz = AMReX.bounds(vbx)
@@ -560,11 +582,11 @@ _cpd_3d(nr, gN) = compute_process_dims(nr, 3, gN)
             @test n_owned == 16 * 17
 
             pool = AMReX.ScratchMultiFabPool()
-            AMReX.with_scratch_mf!(pool, g, 0, 1, 0; init_val = 3.0) do mf
+            AMReX.with_scratch_mf!(pool, g, 0, 1, 0; init_val = 3.0f0) do mf
                 @test AMReX.max_val(mf, 0, 0) ≈ 3.0
             end
             mktempdir() do tmp
-                mf0 = AMReX.allocate_cell_mf(g, 0, 1, 0; init_val = 1.0)
+                mf0 = AMReX.allocate_cell_mf(g, 0, 1, 0; init_val = 1.0f0)
                 plt = joinpath(tmp, "plt_ext")
                 AMReX.write_plotfile(plt, [mf0], g; varnames = ["phi"], time = 0.0, step = 0)
                 @test isfile(joinpath(plt, "Header"))
