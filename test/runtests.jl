@@ -2,6 +2,7 @@ using Test
 using AMReX: AMReX
 using Aqua
 using KernelAbstractions: CPU
+using LinearAlgebra: I, diagm
 using LingXiaoBase
 using StaticArrays
 using TimerOutputs
@@ -28,6 +29,15 @@ _const_to_phys_len(u, x) = to_physical(u, :length, x)
 _const_to_phys_len_u(u, x) = to_physical(u, :length, x, u"km")
 _cpd_2d(nr, gN) = compute_process_dims(nr, 2, gN)
 _cpd_3d(nr, gN) = compute_process_dims(nr, 3, gN)
+
+_alloc_gll_basis(::Val{P}, ::Type{FT}) where {P, FT} = (gll_basis(Val(P), FT); @allocated gll_basis(Val(P), FT))
+_alloc_gll_mortar(::Val{P}, ::Type{FT}) where {P, FT} = (gll_mortar(Val(P), FT); @allocated gll_mortar(Val(P), FT))
+_alloc_gll_nw(::Val{P}, ::Type{FT}) where {P, FT} = (gll_nodes_weights(Val(P), FT); @allocated gll_nodes_weights(Val(P), FT))
+_alloc_spatial_w(b, ::Val{ND}, norm::Bool) where {ND} = (spatial_node_weights(b, Val(ND); normalize = norm); @allocated spatial_node_weights(b, Val(ND); normalize = norm))
+_const_gll_int(::Type{FT}) where {FT} = gll_basis(4, FT)
+_const_gll_deg(::Type{FT}) where {FT} = gll_basis_degree(3, FT)
+_const_gll_nod(::Type{FT}) where {FT} = gll_basis_nodes(4, FT)
+_const_mortar_int(::Type{FT}) where {FT} = gll_mortar(4, FT)
 
 @testset "LingXiaoBase.jl" begin
     @testset "Code Quality & Hygiene (Aqua.jl)" begin
@@ -594,6 +604,131 @@ _cpd_3d(nr, gN) = compute_process_dims(nr, 3, gN)
         finally
             GC.gc()
             AMReX.amrex_initialized() && AMReX.amrex_finalize()
+        end
+    end
+
+    @testset "GLL Spectral-Element Basis, Mortars & Indexing" begin
+        @test isconcretetype(GLLBasis4{Float64})
+        @test isconcretetype(GLLBasis4{Float32})
+        @test sizeof(gll_basis(Val(4), Float64)) == 512
+        @test sizeof(gll_basis(Val(6), Float64)) == 1056
+
+        for FT in (Float64, Float32)
+            tol = FT === Float64 ? 1.0e-12 : 1.0e-5
+            @test @inferred(gll_basis4(FT)) isa GLLBasis4{FT}
+            @test gll_basis4(FT) === gll_basis(Val(4), FT)
+            @test @inferred(_const_gll_int(FT)) === gll_basis(Val(4), FT)
+            @test @inferred(_const_gll_deg(FT)) === gll_basis(Val(4), FT)
+            @test @inferred(_const_gll_nod(FT)) === gll_basis(Val(4), FT)
+            @test @inferred(_const_mortar_int(FT)) === gll_mortar(Val(4), FT)
+            @test (@allocated _const_gll_int(FT)) == 0
+            @test (@allocated _const_gll_deg(FT)) == 0
+            @test (@allocated _const_gll_nod(FT)) == 0
+            @test (@allocated _const_mortar_int(FT)) == 0
+
+            for P in 1:8
+                b = @inferred gll_basis(Val(P), FT)
+                m = @inferred gll_mortar(Val(P), FT)
+                @test m === @inferred gll_mortar(b)
+                @test isbits(b) && isbits(m)
+                @test _alloc_gll_basis(Val(P), FT) == 0
+                @test _alloc_gll_mortar(Val(P), FT) == 0
+                @test _alloc_gll_nw(Val(P), FT) == 0
+
+                ξ_nw, w_nw = @inferred gll_nodes_weights(Val(P), FT)
+                @test ξ_nw == b.ξ
+                @test w_nw == b.w
+                @test gll_basis_nodes(P, FT) == b
+                @test gll_basis_degree(P - 1, FT) == b
+                @test gll_basis(P, FT) == b
+                @test sum(b.w) ≈ FT(2) atol = tol
+                @test b.w .* b.w_inv ≈ ones(FT, P) atol = tol
+
+                @test b.D * ones(FT, P) ≈ zeros(FT, P) atol = tol
+                if P >= 2
+                    @test b.ξ[1] == FT(-1)
+                    @test b.ξ[end] == FT(1)
+                    W = diagm(Vector{Float64}(b.w))
+                    Df = Matrix{Float64}(b.D)
+                    Dwf = Matrix{Float64}(b.D_weak)
+                    @test Dwf ≈ -inv(W) * Df' * W atol = tol
+                    B = zeros(Float64, P, P)
+                    B[1, 1] = -1.0
+                    B[end, end] = 1.0
+                    @test W * Df + Df' * W ≈ B atol = tol
+
+                    deg = P - 1
+                    u = Float64.(b.ξ) .^ deg
+                    du_exact = deg .* (Float64.(b.ξ) .^ max(0, deg - 1))
+                    @test Df * u ≈ du_exact atol = tol * 20
+                    int_exact = (Float64.(b.ξ) .^ (deg + 1) .- (-1.0)^(deg + 1)) ./ (deg + 1)
+                    @test Matrix{Float64}(b.M_int) * u ≈ int_exact atol = tol
+                end
+
+                mhi = Float64.(b.modal_hi)
+                wf = Float64.(b.w)
+                @test sum(wf[i] * mhi[i]^2 for i in 1:P) ≈ 1.0 atol = tol
+                if P >= 2
+                    @test abs(sum(wf[i] * mhi[i] for i in 1:P)) < tol
+                end
+
+                PL = Matrix{Float64}(m.P_left)
+                PR = Matrix{Float64}(m.P_right)
+                RL = Matrix{Float64}(m.R_left)
+                RR = Matrix{Float64}(m.R_right)
+                @test RL * PL + RR * PR ≈ Matrix{Float64}(I, P, P) atol = tol
+
+                ξf = Float64.(b.ξ)
+                ξL = 0.5 .* (ξf .- 1.0)
+                ξR = 0.5 .* (ξf .+ 1.0)
+                for d in 0:(P - 1)
+                    vals = ξf .^ d
+                    @test PL * vals ≈ (ξL .^ d) atol = tol
+                    @test PR * vals ≈ (ξR .^ d) atol = tol
+                end
+                uL = ξL .^ max(0, P - 1)
+                uR = ξR .^ max(0, P - 1)
+                @test 0.5 * (wf' * uL + wf' * uR) ≈ wf' * (RL * uL + RR * uR) atol = tol
+            end
+        end
+
+        # High-order P=12 discrete-Legendre M_int conditioning check
+        b12 = gll_basis(Val(12), Float64)
+        u11 = Float64.(b12.ξ) .^ 11
+        @test Matrix{Float64}(b12.M_int) * u11 ≈ (Float64.(b12.ξ) .^ 12 .- 1.0) ./ 12.0 atol = 1.0e-13
+
+        # Dynamic integer gll_nodes_weights for large quadrature orders
+        ξ32, w32 = gll_nodes_weights(32)
+        @test length(ξ32) == 32 && eltype(ξ32) === Float64
+        @test ξ32 ≈ -reverse(ξ32) atol = 1.0e-15
+        @test w32 ≈ reverse(w32) atol = 1.0e-15
+        @test sum(w32) ≈ 2.0 atol = 1.0e-13
+
+        @test_throws ArgumentError gll_basis(Val(0), Float64)
+        @test_throws ArgumentError gll_mortar(Val(0), Float64)
+        @test_throws ArgumentError gll_basis_degree(-1, Float64)
+        @test_throws ArgumentError gll_nodes_weights(0)
+
+        @test node_index_1d(3) == 3
+        @test node_index_2d(2, 3, 4) == 10
+        @test node_index_3d(2, 3, 4, 4) == 58
+
+        b4 = gll_basis(Val(4), Float64)
+        @test cell_node_coord(1.0, 2.0, b4.ξ[1]) ≈ 1.0
+        @test cell_node_coord(1.0, 2.0, b4.ξ[end]) ≈ 3.0
+        @test cell_node_coord(1.0, 2.0, 2, b4.ξ[1]) ≈ 5.0
+        @test @inferred(cell_node_coord(1.0f0, 2.0f0, Float32(b4.ξ[end]))) isa Float32
+        @test @inferred(cell_node_coord(0, 0.5f0, -1.0f0)) isa Float32
+        @test @inferred(cell_node_coord(1.0f0, 2.0f0, 2, Float32(b4.ξ[1]))) isa Float32
+
+        for nd in (1, 2, 3)
+            w_raw = @inferred spatial_node_weights(b4, Val(nd))
+            w_norm = @inferred spatial_node_weights(b4, Val(nd); normalize = true)
+            @test length(w_raw) == 4^nd
+            @test sum(w_raw) ≈ 2.0^nd atol = 1.0e-12
+            @test sum(w_norm) ≈ 1.0 atol = 1.0e-12
+            @test _alloc_spatial_w(b4, Val(nd), false) == 0
+            @test _alloc_spatial_w(b4, Val(nd), true) == 0
         end
     end
 end

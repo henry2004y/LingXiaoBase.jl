@@ -5,8 +5,9 @@ Zero-solver foundation package defining shared abstract types, `CommonSolve` ver
 `TimerOutputs` helpers, status bitmasks (`Bit`), signed-distance geometry shapes,
 plasma unit normalization systems, callback interfaces, execution/threading/FMA macros
 (`@optional_timeit`, `@_cpu_batch`, `@_fast_bcast!`, `@_fma`), backend staging hooks
-(`LingXiaoBaseKAExt` / `LingXiaoBaseCUDAExt`), and generic MPI / `SimulatedMPIComm`
-primitives (`LingXiaoBaseMPIExt`) across the LingXiaoPlasma suite.
+(`LingXiaoBaseKAExt` / `LingXiaoBaseCUDAExt`), generic MPI / `SimulatedMPIComm`
+primitives (`LingXiaoBaseMPIExt`), and pure-Julia nodal GLL spectral-element basis
+operators (`GLLBasis`, `GLLMortar`) across the LingXiaoPlasma suite.
 """
 module LingXiaoBase
 
@@ -16,7 +17,7 @@ using LinearAlgebra: dot, norm
 using MuladdMacro: MuladdMacro
 using Polyester: Polyester
 using PrecompileTools: @compile_workload, @setup_workload
-using StaticArrays: SVector, StaticArray, StaticVector
+using StaticArrays: MMatrix, MVector, SMatrix, SVector, StaticArray, StaticVector
 using TimerOutputs: TimerOutputs, TimerOutput, @timeit, print_timer, reset_timer!
 
 include("interfaces.jl")
@@ -27,6 +28,7 @@ include("callbacks.jl")
 include("execution.jl")
 include("backends.jl")
 include("distributed.jl")
+include("basis.jl")
 
 export init, solve, solve!, step!
 export AbstractPlasmaProblem, AbstractPlasmaSimulation, AbstractPlasmaGrid, AbstractAMReXGrid
@@ -55,6 +57,9 @@ export compute_process_dims, comm_rank, comm_size, comm_split, mpi_has_cuda, mpi
     global_reduce, global_reduce!, mpi_p2p_exchange!, mpi_waitall!,
     SimulatedCluster, SimulatedMPIComm, SimulatedMPIRequest,
     make_simulated_comms, run_simulated_ranks
+export GLLBasis, GLLBasis4, GLLMortar
+export gll_basis, gll_basis4, gll_basis_nodes, gll_basis_degree, gll_mortar, gll_nodes_weights
+export node_index_1d, node_index_2d, node_index_3d, cell_node_coord, spatial_node_weights
 
 @setup_workload begin
     @compile_workload begin
@@ -94,6 +99,20 @@ export compute_process_dims, comm_rank, comm_size, comm_split, mpi_has_cuda, mpi
         @_cpu_batch for i in 1:8
             buf[i] = Float64(i)
         end
+        for P in (1, 2, 3, 4, 5)
+            b = gll_basis(Val(P), Float64)
+            _ = gll_mortar(Val(P), Float64)
+            _ = spatial_node_weights(b, Val(1))
+            _ = spatial_node_weights(b, Val(2))
+            _ = spatial_node_weights(b, Val(3))
+        end
+        b4 = gll_basis4(Float64)
+        _ = gll_basis_degree(3, Float64)
+        _ = gll_mortar(b4)
+        _ = node_index_1d(1)
+        _ = node_index_2d(2, 3, 4)
+        _ = node_index_3d(2, 3, 4, 4)
+        _ = cell_node_coord(0.0, 0.5, b4.ξ[1])
     end
 end
 
