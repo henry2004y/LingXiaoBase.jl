@@ -1,7 +1,7 @@
 module LingXiaoBaseUnitfulExt
 
-using LingXiaoBase: LingXiaoBase, HybridUnits, MhdUnits, NormalizedUnits, PhysicalUnits,
-    QUANTITY_KINDS, _KB_SI, _canonical_kind, _si2no, _unit_scale
+using LingXiaoBase: LingXiaoBase, HermiteUnits, HybridUnits, MhdUnits, NormalizedUnits,
+    PhysicalUnits, QUANTITY_KINDS, _KB_SI, _canonical_kind, _si2no, _unit_scale
 using Unitful: Unitful
 
 const _KIND_EXAMPLES = Dict{Symbol, String}(
@@ -125,6 +125,14 @@ end
 
 Base.@constprop :aggressive @inline function LingXiaoBase.to_code(u::HybridUnits{T}, kind::Symbol, val::Unitful.Quantity)::T where {T}
     return _strip_si(T, val, kind) / _unit_scale(u, kind)
+end
+
+Base.@constprop :aggressive @inline function LingXiaoBase.to_code(u::HermiteUnits, val::Unitful.Quantity, kind::Symbol)::Float64
+    return _strip_si(Float64, val, kind) / _unit_scale(u, kind)
+end
+
+Base.@constprop :aggressive @inline function LingXiaoBase.to_code(u::HermiteUnits, kind::Symbol, val::Unitful.Quantity)::Float64
+    return _strip_si(Float64, val, kind) / _unit_scale(u, kind)
 end
 
 Base.@constprop :aggressive @inline function LingXiaoBase._to_physical_unitful(us::PhysicalUnits, kind::Symbol, x::Real)

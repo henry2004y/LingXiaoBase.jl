@@ -93,6 +93,12 @@ _const_mortar_int(::Type{FT}) where {FT} = gll_mortar(4, FT)
         s = Bit.set_owner(s)
         @test Bit.is_owner(s)
         @test Bit.is_leaf(s)
+        s = Bit.set_kinetic_active(s)
+        @test Bit.is_kinetic_active(s) && Bit.is_pic_active(s)
+        s = Bit.set_kinetic_buffer(s)
+        @test Bit.is_kinetic_buffer(s) && Bit.is_pic_buffer(s)
+        s = Bit.remove_kinetic_active(Bit.remove_kinetic_buffer(s))
+        @test !Bit.is_kinetic_active(s) && !Bit.is_kinetic_buffer(s)
         @test Bit.is_true_leaf(s)
         s = Bit.set_body(s)
         @test Bit.is_leaf(s)
@@ -330,6 +336,13 @@ _const_mortar_int(::Type{FT}) where {FT} = gll_mortar(4, FT)
         b_code = to_code(pu_mhd, 5.0u"nT", :magnetic)
         @test to_physical(pu_mhd, b_code, :magnetic) ≈ 5.0e-9 rtol = 1.0e-12
 
+        hmu = HermiteUnits(; n0 = 1.0e7, wpe_wce = 2.0, mass_ratio = 25.0)
+        @test hmu.wpe_wce ≈ 2.0
+        @test hmu.mass_ratio ≈ 25.0
+        @test to_code(hmu, hmu.L0 * 1.0u"m", :length) ≈ 1.0 rtol = 1.0e-12
+        @test to_code(hmu, hmu.B0 * 1.0u"T", :magnetic) ≈ 1.0 rtol = 1.0e-12
+        @test to_physical(hmu, 1.0, :electric) ≈ hmu.E0 rtol = 1.0e-12
+
         us = PlanetaryUnits(3389.5u"km"; c = 1.0e4u"km/s")
         @test code_speed_of_light(us) == 1.0
         @test @inferred(to_code(us, :length, 1.0u"km")) ≈ 1.0 / 3389.5
@@ -541,10 +554,12 @@ _const_mortar_int(::Type{FT}) where {FT} = gll_mortar(4, FT)
                 cs0, AMReX.geometry(g, 0), (true, false, true);
                 is_fake_2d = true, mark_edges_and_new = true,
             )
-            @test (@allocated update_cell_status!(
-                cs0, AMReX.geometry(g, 0), (true, false, true);
-                is_fake_2d = true, mark_edges_and_new = true,
-            )) <= 64
+            @test (
+                @allocated update_cell_status!(
+                    cs0, AMReX.geometry(g, 0), (true, false, true);
+                    is_fake_2d = true, mark_edges_and_new = true,
+                )
+            ) <= 64
 
             update_cell_status!(
                 cs1, AMReX.geometry(g, 1), (true, false, true);
@@ -609,8 +624,10 @@ _const_mortar_int(::Type{FT}) where {FT} = gll_mortar(4, FT)
                 for k in rz, j in ry, i in rx
                     Bit.is_pic_active(a1[i, j, k, 1]) && (act_tup += 1)
                     Bit.is_pic_buffer(a1[i, j, k, 1]) && (buf_tup += 1)
-                    (Bit.is_pic_active(a1[i, j, k, 1]) == Bit.is_pic_active(a2[i, j, k, 1]) &&
-                     Bit.is_pic_buffer(a1[i, j, k, 1]) == Bit.is_pic_buffer(a2[i, j, k, 1])) || (region_match = false)
+                    (
+                        Bit.is_pic_active(a1[i, j, k, 1]) == Bit.is_pic_active(a2[i, j, k, 1]) &&
+                            Bit.is_pic_buffer(a1[i, j, k, 1]) == Bit.is_pic_buffer(a2[i, j, k, 1])
+                    ) || (region_match = false)
                 end
             end
             @test act_tup > 0 && buf_tup > 0 && region_match
@@ -625,8 +642,10 @@ _const_mortar_int(::Type{FT}) where {FT} = gll_mortar(4, FT)
                 rx, ry, rz = AMReX.bounds(vbx)
                 for k in rz, j in ry, i in rx
                     (Bit.is_owner(ad[i, j, k, 1]) && Bit.is_new(ad[i, j, k, 1])) || (sync_ok = false)
-                    (Bit.is_pic_active(ad[i, j, k, 1]) == Bit.is_pic_active(as[i, j, k, 1]) &&
-                     Bit.is_pic_buffer(ad[i, j, k, 1]) == Bit.is_pic_buffer(as[i, j, k, 1])) || (sync_ok = false)
+                    (
+                        Bit.is_pic_active(ad[i, j, k, 1]) == Bit.is_pic_active(as[i, j, k, 1]) &&
+                            Bit.is_pic_buffer(ad[i, j, k, 1]) == Bit.is_pic_buffer(as[i, j, k, 1])
+                    ) || (sync_ok = false)
                 end
             end
             @test sync_ok

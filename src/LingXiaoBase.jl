@@ -46,7 +46,7 @@ export Bit
 export signed_distance, contains_point, surface_normal, bounding_box, in_expanded_buffer, geo_shape
 export BoxShape, SphereShape, CylinderShape, EllipsoidShape, ShellShape
 export ParaboloidShape, CustomSDFShape, UnionShape, IntersectionShape, DifferenceShape, ComplementShape
-export NormalizedUnits, HybridUnits, MhdUnits, PlanetaryMhdUnits
+export NormalizedUnits, HermiteUnits, HybridUnits, MhdUnits, PlanetaryMhdUnits
 export PhysicalUnits, PICUnits, PlanetaryUnits
 export QUANTITY_KINDS, to_code, to_physical, code_speed_of_light, si2no_factors
 export to_normalized_velocity, to_si_velocity, to_normalized_length, to_si_length
@@ -94,6 +94,8 @@ export node_index_1d, node_index_2d, node_index_3d, cell_node_coord, spatial_nod
         _ = to_code(nu, :length, 1.0)
         hu = HybridUnits()
         _ = to_code(hu, 1.0, :length)
+        hmu = HermiteUnits()
+        _ = to_code(hmu, 1.0, :length)
         mu = MhdUnits()
         _ = to_code(mu, 1.0, :length)
         _ = device_kind(nothing)

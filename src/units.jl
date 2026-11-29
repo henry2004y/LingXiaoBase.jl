@@ -93,6 +93,79 @@ end
 @inline to_si_density(n_norm, units::HybridUnits) = n_norm * units.n0
 
 # ------------------------------------------------------------------------------
+# HermiteUnits (Koshkarov electron-inertial normalization for Hermite-DG)
+# ------------------------------------------------------------------------------
+
+"""
+    HermiteUnits(; B0=1e-9, n0=5e6, m_e=_ME_SI, m_i=_MP_SI, q_e=_E_SI, c=_C_SI, mu0=_MU0_SI,
+                   wpe_wce=nothing, mass_ratio=nothing)
+
+Koshkarov electron-inertial normalization (`d_e = 1`, `ω_pe = 1`, `c = 1`, `m_e = 1`,
+`Ω = ω_pe / ω_ce = wpe_wce`) for AW-Hermite DG Vlasov-Maxwell solvers (`LingXiaoHermite.jl`).
+When `wpe_wce` is provided, `B0` is derived consistently from `n0` and `wpe_wce`.
+When `mass_ratio` is provided, `m_i = mass_ratio * m_e`.
+"""
+struct HermiteUnits <: AbstractPlasmaUnits
+    L0::Float64
+    T0::Float64
+    U0::Float64
+    n0::Float64
+    m_e::Float64
+    m_i::Float64
+    q_e::Float64
+    rho0::Float64
+    P0::Float64
+    B0::Float64
+    E0::Float64
+    J0::Float64
+    wpe_wce::Float64
+    mass_ratio::Float64
+end
+
+function HermiteUnits(;
+        B0::Real = 1.0e-9,
+        n0::Real = 5.0e6,
+        m_e::Real = _ME_SI,
+        m_i::Real = _MP_SI,
+        q_e::Real = _E_SI,
+        c::Real = _C_SI,
+        mu0::Real = _MU0_SI,
+        wpe_wce::Union{Nothing, Real} = nothing,
+        mass_ratio::Union{Nothing, Real} = nothing,
+    )
+    n0_f = Float64(n0)
+    me_f = Float64(m_e)
+    mi_f = mass_ratio === nothing ? Float64(m_i) : Float64(mass_ratio) * me_f
+    qe_f = abs(Float64(q_e))
+    c_f = Float64(c)
+    mu0_f = Float64(mu0)
+    (n0_f > 0 && me_f > 0 && mi_f > 0 && qe_f > 0 && c_f > 0 && mu0_f > 0) ||
+        throw(ArgumentError("HermiteUnits: physical reference parameters must be positive"))
+    omega_pe = qe_f * c_f * sqrt(mu0_f * n0_f / me_f)
+    if wpe_wce === nothing
+        B0_f = Float64(B0)
+        B0_f > 0 || throw(ArgumentError("HermiteUnits: B0 must be positive"))
+        omega_ce = qe_f * B0_f / me_f
+        om = omega_pe / omega_ce
+    else
+        om = Float64(wpe_wce)
+        om > 0 || throw(ArgumentError("HermiteUnits: wpe_wce must be positive"))
+        B0_f = sqrt(mu0_f * n0_f * me_f) * c_f / om
+    end
+    L0 = c_f / omega_pe
+    T0 = inv(omega_pe)
+    U0 = c_f
+    rho0 = n0_f * me_f
+    P0 = rho0 * c_f * c_f
+    E0 = c_f * B0_f
+    J0 = qe_f * n0_f * c_f
+    return HermiteUnits(
+        L0, T0, U0, n0_f, me_f, mi_f, qe_f,
+        rho0, P0, B0_f, E0, J0, om, mi_f / me_f,
+    )
+end
+
+# ------------------------------------------------------------------------------
 # MhdUnits & PlanetaryMhdUnits (BATSRUS / FLX normalization: mu0 = 1)
 # ------------------------------------------------------------------------------
 
@@ -315,6 +388,24 @@ Base.@constprop :aggressive @inline function _unit_scale(u::HybridUnits, kind::S
     _throw_unknown_kind_for("HybridUnits", kind)
 end
 
+Base.@constprop :aggressive @inline function _unit_scale(u::HermiteUnits, kind::Symbol)::Float64
+    k = _canonical_kind(kind)
+    k === :length && return u.L0
+    k === :velocity && return u.U0
+    k === :time && return u.T0
+    k === :frequency && return inv(u.T0)
+    k === :number_density && return u.n0
+    k === :mass_density && return u.rho0
+    k === :pressure && return u.P0
+    k === :magnetic_field && return u.B0
+    k === :electric_field && return u.E0
+    k === :current_density && return u.J0
+    k === :mass && return u.m_e
+    k === :charge && return u.q_e
+    k === :dimensionless && return 1.0
+    _throw_unknown_kind_for("HermiteUnits", kind)
+end
+
 function si2no_factors(us::PhysicalUnits)
     return (
         Si2NoL = _si2no(us, :length), Si2NoV = _si2no(us, :velocity),
@@ -367,6 +458,8 @@ Base.@constprop :aggressive @inline to_code(u::MhdUnits, val::Real, kind::Symbol
 Base.@constprop :aggressive @inline to_code(u::MhdUnits, kind::Symbol, val::Real)::Float64 = Float64(val) / _unit_scale(u, kind)
 Base.@constprop :aggressive @inline to_code(u::HybridUnits{T}, val::Real, kind::Symbol) where {T} = T(val) / _unit_scale(u, kind)
 Base.@constprop :aggressive @inline to_code(u::HybridUnits{T}, kind::Symbol, val::Real) where {T} = T(val) / _unit_scale(u, kind)
+Base.@constprop :aggressive @inline to_code(u::HermiteUnits, val::Real, kind::Symbol)::Float64 = Float64(val) / _unit_scale(u, kind)
+Base.@constprop :aggressive @inline to_code(u::HermiteUnits, kind::Symbol, val::Real)::Float64 = Float64(val) / _unit_scale(u, kind)
 
 """
     to_physical(u::AbstractPlasmaUnits, kind::Symbol, x[, unit])
@@ -392,3 +485,5 @@ Base.@constprop :aggressive @inline to_physical(u::MhdUnits, val::Real, kind::Sy
 Base.@constprop :aggressive @inline to_physical(u::MhdUnits, kind::Symbol, val::Real)::Float64 = Float64(val) * _unit_scale(u, kind)
 Base.@constprop :aggressive @inline to_physical(u::HybridUnits{T}, val::Real, kind::Symbol) where {T} = T(val) * _unit_scale(u, kind)
 Base.@constprop :aggressive @inline to_physical(u::HybridUnits{T}, kind::Symbol, val::Real) where {T} = T(val) * _unit_scale(u, kind)
+Base.@constprop :aggressive @inline to_physical(u::HermiteUnits, val::Real, kind::Symbol)::Float64 = Float64(val) * _unit_scale(u, kind)
+Base.@constprop :aggressive @inline to_physical(u::HermiteUnits, kind::Symbol, val::Real)::Float64 = Float64(val) * _unit_scale(u, kind)
