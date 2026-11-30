@@ -1,6 +1,11 @@
 module LingXiaoBaseMPIExt
 
-using LingXiaoBase: _is_contiguous_dense
+using LingXiaoBase:
+    _is_contiguous_dense,
+    _is_cuda_array,
+    _is_device_contiguous,
+    _validate_gpu_aware_arg,
+    sync_array_stream!
 using MPI: MPI
 using StaticArrays: StaticArray
 import LingXiaoBase:
@@ -13,6 +18,17 @@ import LingXiaoBase:
     mpi_has_cuda,
     mpi_p2p_exchange!,
     mpi_waitall!
+
+@inline function _can_direct_gpu_mpi(
+        buf::AbstractArray,
+        comm::MPI.Comm,
+        gpu_aware::Union{Bool, Symbol},
+    )::Bool
+    _validate_gpu_aware_arg(gpu_aware)
+    _is_cuda_array(buf) || return false
+    _is_device_contiguous(buf) || return false
+    return gpu_aware === true || (gpu_aware === :auto && mpi_has_cuda(comm))
+end
 
 comm_rank(comm::MPI.Comm) = Int(MPI.Comm_rank(comm))
 comm_size(comm::MPI.Comm) = Int(MPI.Comm_size(comm))
@@ -44,12 +60,23 @@ end
 global_reduce(value::AbstractArray, op::F, comm::MPI.Comm) where {F} =
     map(v -> global_reduce(v, op, comm), value)
 
-function global_reduce!(buf::AbstractArray{T}, op::F, comm::MPI.Comm) where {T <: Number, F}
+function global_reduce!(
+        buf::AbstractArray{T},
+        op::F,
+        comm::MPI.Comm;
+        gpu_aware::Union{Bool, Symbol} = :auto,
+    ) where {T <: Number, F}
+    _validate_gpu_aware_arg(gpu_aware)
     if _is_contiguous_dense(buf)
         MPI.Allreduce!(buf, op, comm)
         return buf
+    elseif _can_direct_gpu_mpi(buf, comm, gpu_aware)
+        sync_array_stream!(buf)
+        MPI.Allreduce!(buf, op, comm)
+        return buf
     end
-    tmp = collect(buf)
+    tmp = Array{T}(undef, size(buf))
+    copyto!(tmp, buf)
     MPI.Allreduce!(tmp, op, comm)
     copyto!(buf, tmp)
     return buf
@@ -76,7 +103,9 @@ function mpi_p2p_exchange!(
         recv_counts::AbstractVector{<:Integer},
         comm::MPI.Comm;
         tag::Int = 700,
+        gpu_aware::Union{Bool, Symbol} = :auto,
     ) where {T}
+    _validate_gpu_aware_arg(gpu_aware)
     my_r = comm_rank(comm)
     dt = MPI.Datatype(T)
     n_rem = 0
@@ -87,13 +116,28 @@ function mpi_p2p_exchange!(
         (Int(recv_counts[j]) > 0 && Int(recv_peers[j]) != my_r) && (n_rem += 1)
     end
     mreqs = n_rem > 0 ? MPI.MultiRequest(n_rem) : nothing
+    recv_staged = nothing
+    send_staged = nothing
     slot = 0
     for j in eachindex(recv_peers)
         p = Int(recv_peers[j])
         n = Int(recv_counts[j])
         (n == 0 || p == my_r) && continue
         slot += 1
-        MPI.Irecv!(MPI.Buffer(recv_bufs[j], Cint(n), dt), p, tag, comm, mreqs[slot])
+        rb = recv_bufs[j]
+        if _is_contiguous_dense(rb)
+            MPI.Irecv!(MPI.Buffer(rb, Cint(n), dt), p, tag, comm, mreqs[slot])
+        elseif _can_direct_gpu_mpi(rb, comm, gpu_aware)
+            sync_array_stream!(rb)
+            MPI.Irecv!(MPI.Buffer(rb, Cint(n), dt), p, tag, comm, mreqs[slot])
+        else
+            hbuf = Vector{T}(undef, n)
+            if recv_staged === nothing
+                recv_staged = Tuple{Int, Vector{T}, Int}[]
+            end
+            push!(recv_staged, (j, hbuf, n))
+            MPI.Irecv!(MPI.Buffer(hbuf, Cint(n), dt), p, tag, comm, mreqs[slot])
+        end
     end
     self_j = 0
     for i in eachindex(send_peers)
@@ -110,10 +154,31 @@ function mpi_p2p_exchange!(
             end
         else
             slot += 1
-            MPI.Isend(MPI.Buffer(send_bufs[i], Cint(n), dt), p, tag, comm, mreqs[slot])
+            sb = send_bufs[i]
+            if _is_contiguous_dense(sb)
+                MPI.Isend(MPI.Buffer(sb, Cint(n), dt), p, tag, comm, mreqs[slot])
+            elseif _can_direct_gpu_mpi(sb, comm, gpu_aware)
+                sync_array_stream!(sb)
+                MPI.Isend(MPI.Buffer(sb, Cint(n), dt), p, tag, comm, mreqs[slot])
+            else
+                hbuf = Vector{T}(undef, n)
+                copyto!(hbuf, 1, sb, 1, n)
+                if send_staged === nothing
+                    send_staged = Vector{T}[]
+                end
+                push!(send_staged, hbuf)
+                MPI.Isend(MPI.Buffer(hbuf, Cint(n), dt), p, tag, comm, mreqs[slot])
+            end
         end
     end
-    mreqs !== nothing && MPI.Waitall(mreqs)
+    GC.@preserve send_staged recv_staged begin
+        mreqs !== nothing && MPI.Waitall(mreqs)
+        if recv_staged !== nothing
+            for (j, hbuf, n) in recv_staged
+                copyto!(recv_bufs[j], 1, hbuf, 1, n)
+            end
+        end
+    end
     return nothing
 end
 

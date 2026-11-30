@@ -62,7 +62,7 @@ export to_normalized_E, to_si_E, to_normalized_density, to_si_density
 export initialize_callback!, finalize_callback!
 export @optional_timeit, @_cpu_batch, @_fast_bcast!, @_fma, _host_array, _IN_CPU_BATCH
 export device_workspace, allocate_backend, pinned_buffer, stage_to_host!,
-    sync_backend, device_kind, cuda_backend
+    sync_array_stream!, sync_backend, device_kind, cuda_backend
 export compute_process_dims, comm_rank, comm_size, comm_split, mpi_has_cuda, mpi_barrier,
     global_reduce, global_reduce!, mpi_p2p_exchange!, mpi_waitall!,
     SimulatedCluster, SimulatedMPIComm, SimulatedMPIRequest,

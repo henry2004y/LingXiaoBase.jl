@@ -3,6 +3,25 @@ using LingXiaoBase
 using StaticArrays: MVector, SMatrix, SVector
 using Test
 
+struct _MockDeviceDenseVector{T} <: DenseVector{T}
+    host_data::Vector{T}
+end
+Base.size(v::_MockDeviceDenseVector) = size(v.host_data)
+Base.IndexStyle(::Type{<:_MockDeviceDenseVector}) = IndexLinear()
+Base.getindex(v::_MockDeviceDenseVector, i::Int) = error("scalar getindex called on _MockDeviceDenseVector")
+Base.setindex!(v::_MockDeviceDenseVector, x, i::Int) = error("scalar setindex! called on _MockDeviceDenseVector")
+Base.pointer(::_MockDeviceDenseVector) = error("host pointer() called on non-host DenseArray!")
+Base.unsafe_convert(::Type{Ptr{T}}, ::_MockDeviceDenseVector{T}) where {T} =
+    error("host unsafe_convert(Ptr) called on non-host DenseArray!")
+Base.copyto!(dst::Vector{T}, src::_MockDeviceDenseVector{T}) where {T} = (copyto!(dst, src.host_data); dst)
+Base.copyto!(dst::_MockDeviceDenseVector{T}, src::Vector{T}) where {T} = (copyto!(dst.host_data, src); dst)
+Base.copyto!(dst::Vector{T}, doffs::Integer, src::_MockDeviceDenseVector{T}, soffs::Integer, n::Integer) where {T} =
+    (copyto!(dst, doffs, src.host_data, soffs, n); dst)
+Base.copyto!(dst::_MockDeviceDenseVector{T}, doffs::Integer, src::Vector{T}, soffs::Integer, n::Integer) where {T} =
+    (copyto!(dst.host_data, doffs, src, soffs, n); dst)
+Base.copyto!(dst::_MockDeviceDenseVector{T}, doffs::Integer, src::_MockDeviceDenseVector{T}, soffs::Integer, n::Integer) where {T} =
+    (copyto!(dst.host_data, doffs, src.host_data, soffs, n); dst)
+
 MPI.Init()
 
 comm = MPI.COMM_WORLD
@@ -61,6 +80,33 @@ nr = comm_size(comm)
         rbuf_i64 = [zeros(Int64, 2)]
         mpi_p2p_exchange!([peer_next], [Int64[rk + 1, rk + 2]], [2], [peer_prev], rbuf_i64, [2], comm)
         @test rbuf_i64[1] == Int64[peer_prev + 1, peer_prev + 2]
+    end
+
+    @testset "Non-host DenseArray MPI safety" begin
+        mbuf = _MockDeviceDenseVector(Float64[rk + 1, 2.0])
+        @test !LingXiaoBase._is_host_array(mbuf)
+        @test !LingXiaoBase._is_contiguous_dense(mbuf)
+        @test LingXiaoBase._is_device_contiguous(mbuf)
+        global_reduce!(mbuf, +, comm; gpu_aware = false)
+        @test mbuf.host_data == Float64[nr * (nr + 1) ÷ 2, 2.0 * nr]
+
+        mbuf2 = _MockDeviceDenseVector(Float64[rk + 1, 3.0])
+        global_reduce!(mbuf2, +, comm; gpu_aware = :auto)
+        @test mbuf2.host_data == Float64[nr * (nr + 1) ÷ 2, 3.0 * nr]
+
+        @test_throws ArgumentError global_reduce!(mbuf2, +, comm; gpu_aware = :invalid)
+
+        peer_next = mod(rk + 1, nr)
+        peer_prev = mod(rk - 1, nr)
+        msend = _MockDeviceDenseVector(Float64[rk + 10.0, rk + 20.0])
+        mrecv = _MockDeviceDenseVector(zeros(Float64, 2))
+        mpi_p2p_exchange!([peer_next], [msend], [2], [peer_prev], [mrecv], [2], comm; gpu_aware = false)
+        @test mrecv.host_data == Float64[peer_prev + 10.0, peer_prev + 20.0]
+
+        mrecv2 = _MockDeviceDenseVector(zeros(Float64, 2))
+        mpi_p2p_exchange!([peer_next], [msend], [2], [peer_prev], [mrecv2], [2], comm; gpu_aware = :auto)
+        @test mrecv2.host_data == Float64[peer_prev + 10.0, peer_prev + 20.0]
+        @test_throws ArgumentError mpi_p2p_exchange!([peer_next], [msend], [2], [peer_prev], [mrecv2], [2], comm; gpu_aware = :invalid)
     end
 end
 

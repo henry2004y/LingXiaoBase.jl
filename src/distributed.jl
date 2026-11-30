@@ -128,14 +128,26 @@ Returns `value` unchanged when `comm === nothing` or single-rank.
 @inline global_reduce(value, ::Any, ::Nothing) = value
 
 """
-    global_reduce!(buf::AbstractArray, [op = +, ] comm) -> buf
+    global_reduce!(buf::AbstractArray, [op = +, ] comm; gpu_aware = :auto) -> buf
 
 In-place elementwise global reduction across all MPI ranks (`MPI.Allreduce!` under
 `LingXiaoBaseMPIExt`, deterministic in-process reduction under `SimulatedMPIComm`, and a
-no-op when `comm === nothing`).
+no-op when `comm === nothing`). When `buf` resides on a GPU, `gpu_aware ∈ (:auto, true, false)`
+controls direct GPU-aware MPI vs host staging (with stream synchronization before GPU-aware calls).
 """
-@inline global_reduce!(buf::AbstractArray, comm) = global_reduce!(buf, +, comm)
-@inline global_reduce!(buf::AbstractArray, ::Any, ::Nothing) = buf
+@inline global_reduce!(buf::AbstractArray, comm; gpu_aware::Union{Bool, Symbol} = :auto) =
+    global_reduce!(buf, +, comm; gpu_aware = gpu_aware)
+@inline function global_reduce!(buf::AbstractArray, ::Any, ::Nothing; gpu_aware::Union{Bool, Symbol} = :auto)
+    _validate_gpu_aware_arg(gpu_aware)
+    return buf
+end
+
+@inline function _validate_gpu_aware_arg(gpu_aware::Union{Bool, Symbol})
+    if gpu_aware !== true && gpu_aware !== false && gpu_aware !== :auto
+        throw(ArgumentError("gpu_aware must be true, false, or :auto, got $(repr(gpu_aware))"))
+    end
+    return nothing
+end
 
 """
     mpi_waitall!(reqs[, comm])
@@ -145,10 +157,11 @@ Wait until all communication handles in `reqs` complete.
 function mpi_waitall! end
 
 """
-    mpi_p2p_exchange!(send_peers, send_bufs, send_counts, recv_peers, recv_bufs, recv_counts, comm; tag=700)
+    mpi_p2p_exchange!(send_peers, send_bufs, send_counts, recv_peers, recv_bufs, recv_counts, comm; tag=700, gpu_aware=:auto)
 
 Execute a general non-blocking point-to-point vector exchange between arbitrary rank pairs
-in `comm` (handling local self-transfers via direct `copyto!`).
+in `comm` (handling local self-transfers via direct `copyto!`). For device-resident buffers,
+`gpu_aware ∈ (:auto, true, false)` selects CUDA-aware direct transfers vs host staging.
 """
 function mpi_p2p_exchange! end
 
@@ -254,8 +267,8 @@ function mpi_barrier(comm::SimulatedMPIComm)
     return nothing
 end
 
-@inline _is_contiguous_dense(::DenseArray) = true
-@inline _is_contiguous_dense(::Base.FastContiguousSubArray) = true
+@inline _is_contiguous_dense(A::DenseArray) = _is_host_array(A)
+@inline _is_contiguous_dense(A::Base.FastContiguousSubArray) = _is_host_array(A)
 @inline _is_contiguous_dense(::AbstractArray) = false
 
 function _vec_to_bytes(v::AbstractArray{T}, n_elem::Int) where {T}
@@ -266,8 +279,14 @@ function _vec_to_bytes(v::AbstractArray{T}, n_elem::Int) where {T}
         GC.@preserve v bytes begin
             unsafe_copyto!(Ptr{UInt8}(pointer(bytes)), Ptr{UInt8}(pointer(v)), n_bytes)
         end
-    else
+    elseif _is_host_array(v)
         copyto!(reinterpret(T, bytes), 1, v, 1, n_elem)
+    else
+        tmp = Vector{T}(undef, n_elem)
+        copyto!(tmp, 1, v, 1, n_elem)
+        GC.@preserve tmp bytes begin
+            unsafe_copyto!(Ptr{UInt8}(pointer(bytes)), Ptr{UInt8}(pointer(tmp)), n_bytes)
+        end
     end
     return bytes
 end
@@ -281,8 +300,14 @@ function _bytes_to_vec!(v::AbstractArray{T}, bytes::Vector{UInt8}, n_elem::Int) 
         GC.@preserve v bytes begin
             unsafe_copyto!(Ptr{UInt8}(pointer(v)), Ptr{UInt8}(pointer(bytes)), n_bytes)
         end
-    else
+    elseif _is_host_array(v)
         copyto!(v, 1, reinterpret(T, bytes), 1, n_elem)
+    else
+        tmp = Vector{T}(undef, n_elem)
+        GC.@preserve tmp bytes begin
+            unsafe_copyto!(Ptr{UInt8}(pointer(tmp)), Ptr{UInt8}(pointer(bytes)), n_bytes)
+        end
+        copyto!(v, 1, tmp, 1, n_elem)
     end
     return nothing
 end
@@ -332,13 +357,18 @@ end
 global_reduce(value::AbstractArray, op, comm::SimulatedMPIComm) =
     map(v -> global_reduce(v, op, comm), value)
 
-function global_reduce!(buf::AbstractArray{T}, op, comm::SimulatedMPIComm) where {T <: Number}
+function global_reduce!(
+        buf::AbstractArray{T},
+        op,
+        comm::SimulatedMPIComm;
+        gpu_aware::Union{Bool, Symbol} = :auto,
+    ) where {T <: Number}
+    _validate_gpu_aware_arg(gpu_aware)
     isbitstype(T) || throw(ArgumentError("Expected isbits element type for SimulatedMPIComm reduction, got $T"))
     comm.size == 1 && return buf
     cl = comm.cluster
     n = length(buf)
-    raw = Vector{UInt8}(undef, n * sizeof(T))
-    copyto!(reinterpret(T, raw), buf)
+    raw = _vec_to_bytes(buf, n)
     put!(cl.reduce_in[comm.rank + 1], raw)
     if comm.rank == 0
         out_raw = take!(cl.reduce_in[1])
@@ -354,7 +384,7 @@ function global_reduce!(buf::AbstractArray{T}, op, comm::SimulatedMPIComm) where
         end
     end
     res_raw = take!(cl.reduce_out[comm.rank + 1])
-    copyto!(buf, reinterpret(T, res_raw))
+    _bytes_to_vec!(buf, res_raw, n)
     return buf
 end
 
@@ -416,7 +446,9 @@ function mpi_p2p_exchange!(
         recv_counts::AbstractVector{<:Integer},
         comm::SimulatedMPIComm;
         tag::Int = 700,
+        gpu_aware::Union{Bool, Symbol} = :auto,
     ) where {T}
+    _validate_gpu_aware_arg(gpu_aware)
     _ = tag
     my_r = comm.rank
     cl = comm.cluster

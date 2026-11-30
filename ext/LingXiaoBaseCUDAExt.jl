@@ -1,13 +1,16 @@
 module LingXiaoBaseCUDAExt
 
-using CUDA: AnyCuArray, CUDA, CUDABackend
+using CUDA: AnyCuArray, CuArray, CUDA, CUDABackend
 using LingXiaoBase: LingXiaoBase
 import LingXiaoBase:
+    _is_cuda_array,
     device_kind,
     device_workspace,
     pinned_buffer,
     stage_to_host!,
     sync_backend
+
+@inline _is_cuda_array(::CuArray) = true
 
 """
     device_workspace(::CUDABackend, ::Type{T}, dims...) -> CuArray
@@ -54,6 +57,7 @@ device_kind(::CUDABackend) =
 
 function __init__()
     LingXiaoBase._CUDA_BACKEND_FN[] = CUDA.CUDABackend
+    LingXiaoBase._CUDA_SYNC_FN[] = CUDA.synchronize
     return nothing
 end
 

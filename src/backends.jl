@@ -4,6 +4,16 @@
 
 const _STAGE_SYNC_FN = Ref{Any}(nothing)
 const _CUDA_BACKEND_FN = Ref{Any}(nothing)
+const _CUDA_SYNC_FN = Ref{Any}(nothing)
+
+@inline _is_cuda_array(::AbstractArray) = false
+@inline _is_cuda_array(A::SubArray) = _is_cuda_array(parent(A))
+@inline _is_cuda_array(A::Base.ReshapedArray) = _is_cuda_array(parent(A))
+@inline _is_cuda_array(A::Base.ReinterpretArray) = _is_cuda_array(parent(A))
+@inline _is_cuda_array(A::PermutedDimsArray) = _is_cuda_array(parent(A))
+
+@inline _is_device_contiguous(A::AbstractArray) =
+    !_is_host_array(A) && (A isa DenseArray || A isa Base.FastContiguousSubArray)
 
 """
     device_workspace(backend, ::Type{T}, dims...) -> AbstractArray
@@ -52,6 +62,22 @@ asynchronous backends.
     copyto!(dst, src)
     _is_host_array(src) || _stage_sync(src)
     return dst
+end
+
+"""
+    sync_array_stream!(A::AbstractArray)
+
+Block until asynchronous device operations producing or consuming `A` have completed.
+This is a zero-overhead no-op for host `Array`s and host-backed wrappers.
+"""
+@inline function sync_array_stream!(A::AbstractArray)
+    _is_host_array(A) && return nothing
+    if _is_cuda_array(A)
+        fn = _CUDA_SYNC_FN[]
+        fn !== nothing && (fn(); return nothing)
+    end
+    _stage_sync(A)
+    return nothing
 end
 
 """

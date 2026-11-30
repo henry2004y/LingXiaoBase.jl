@@ -1,7 +1,7 @@
 using Test
 using AMReX: AMReX
 using Aqua
-using KernelAbstractions: CPU
+using KernelAbstractions: KernelAbstractions, CPU
 using LinearAlgebra: I, diagm
 using LingXiaoBase
 using StaticArrays
@@ -38,6 +38,26 @@ _const_gll_int(::Type{FT}) where {FT} = gll_basis(4, FT)
 _const_gll_deg(::Type{FT}) where {FT} = gll_basis_degree(3, FT)
 _const_gll_nod(::Type{FT}) where {FT} = gll_basis_nodes(4, FT)
 _const_mortar_int(::Type{FT}) where {FT} = gll_mortar(4, FT)
+
+struct _MockDeviceDenseVector{T} <: DenseVector{T}
+    host_data::Vector{T}
+end
+Base.size(v::_MockDeviceDenseVector) = size(v.host_data)
+Base.IndexStyle(::Type{<:_MockDeviceDenseVector}) = IndexLinear()
+Base.getindex(v::_MockDeviceDenseVector, i::Int) = error("scalar getindex called on _MockDeviceDenseVector")
+Base.setindex!(v::_MockDeviceDenseVector, x, i::Int) = error("scalar setindex! called on _MockDeviceDenseVector")
+Base.pointer(::_MockDeviceDenseVector) = error("host pointer() called on non-host DenseArray!")
+Base.unsafe_convert(::Type{Ptr{T}}, ::_MockDeviceDenseVector{T}) where {T} =
+    error("host unsafe_convert(Ptr) called on non-host DenseArray!")
+Base.copyto!(dst::Vector{T}, src::_MockDeviceDenseVector{T}) where {T} = (copyto!(dst, src.host_data); dst)
+Base.copyto!(dst::_MockDeviceDenseVector{T}, src::Vector{T}) where {T} = (copyto!(dst.host_data, src); dst)
+Base.copyto!(dst::Vector{T}, doffs::Integer, src::_MockDeviceDenseVector{T}, soffs::Integer, n::Integer) where {T} =
+    (copyto!(dst, doffs, src.host_data, soffs, n); dst)
+Base.copyto!(dst::_MockDeviceDenseVector{T}, doffs::Integer, src::Vector{T}, soffs::Integer, n::Integer) where {T} =
+    (copyto!(dst.host_data, doffs, src, soffs, n); dst)
+Base.copyto!(dst::_MockDeviceDenseVector{T}, doffs::Integer, src::_MockDeviceDenseVector{T}, soffs::Integer, n::Integer) where {T} =
+    (copyto!(dst.host_data, doffs, src.host_data, soffs, n); dst)
+KernelAbstractions.get_backend(::_MockDeviceDenseVector) = CPU()
 
 @testset "LingXiaoBase.jl" begin
     @testset "Code Quality & Hygiene (Aqua.jl)" begin
@@ -524,6 +544,38 @@ _const_mortar_int(::Type{FT}) where {FT} = gll_mortar(4, FT)
             @test recv_v == Float64[prev + 10, prev + 20]
             @test recv_v32 == Float32[prev + 10, prev + 20]
             @test recv_i64 == Int64[prev + 1, prev + 2]
+        end
+
+        @testset "Non-host DenseArray safety (SimulatedMPIComm & sync_array_stream!)" begin
+            m_local = _MockDeviceDenseVector(Float64[1.0, 2.0, 3.0, 4.0])
+            @test !LingXiaoBase._is_host_array(m_local)
+            @test !LingXiaoBase._is_contiguous_dense(m_local)
+            @test LingXiaoBase._is_device_contiguous(m_local)
+            @test !LingXiaoBase._is_cuda_array(m_local)
+            @test sync_array_stream!(zeros(4)) === nothing
+            @test sync_array_stream!(m_local) === nothing
+            @test global_reduce!(m_local, +, nothing; gpu_aware = false) === m_local
+            @test_throws ArgumentError global_reduce!(m_local, +, nothing; gpu_aware = :invalid)
+
+            dev_res = run_simulated_ranks(comms) do comm
+                rk = comm_rank(comm)
+                nr = comm_size(comm)
+                peer = mod(rk + 1, nr)
+                prev = mod(rk - 1, nr)
+                mbuf = _MockDeviceDenseVector(Float64[rk + 1, 2.0])
+                global_reduce!(mbuf, +, comm; gpu_aware = false)
+                msend = _MockDeviceDenseVector(Float64[rk + 10, rk + 20])
+                mrecv = _MockDeviceDenseVector(zeros(Float64, 2))
+                mpi_p2p_exchange!([peer], [msend], [2], [prev], [mrecv], [2], comm; gpu_aware = :auto)
+                @test_throws ArgumentError global_reduce!(mbuf, +, comm; gpu_aware = :bad)
+                @test_throws ArgumentError mpi_p2p_exchange!([peer], [msend], [2], [prev], [mrecv], [2], comm; gpu_aware = :bad)
+                return (copy(mbuf.host_data), copy(mrecv.host_data), prev)
+            end
+            for rk in 0:3
+                mb, mr, prev = dev_res[rk + 1]
+                @test mb == [10.0, 8.0]
+                @test mr == Float64[prev + 10, prev + 20]
+            end
         end
     end
 
