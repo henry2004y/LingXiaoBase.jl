@@ -726,3 +726,103 @@ end
 
 @inline surface_normal(s::ComplementShape, x::Real, y::Real, z::Real, ndim::Integer = 3) =
     -surface_normal(s.a, x, y, z, ndim)
+
+"""
+    AbstractRegionDetector
+
+Abstract supertype for region detectors that identify spatial subdomains (such as
+active kinetic patches inside a fluid domain) and produce geometric region
+representations.
+"""
+abstract type AbstractRegionDetector end
+
+"""
+    DynamicRegionShape{FT<:AbstractFloat} <: AbstractGeoShape
+
+Mutable union of axis-aligned [`BoxShape{FT}`](@ref) patches representing a time-varying
+spatial region. Its box list can be updated in place with [`set_boxes!`](@ref).
+When empty, `signed_distance` returns `FT(Inf)` everywhere.
+"""
+mutable struct DynamicRegionShape{FT <: AbstractFloat} <: AbstractGeoShape
+    boxes::Vector{BoxShape{FT}}
+end
+
+DynamicRegionShape(boxes::AbstractVector{BoxShape{FT}}) where {FT <: AbstractFloat} =
+    DynamicRegionShape{FT}(collect(boxes))
+
+DynamicRegionShape(; FT::Type{<:AbstractFloat} = Float64) =
+    DynamicRegionShape{FT}(BoxShape{FT}[])
+
+"""
+    set_boxes!(d::DynamicRegionShape{FT}, boxes) -> DynamicRegionShape{FT}
+
+Replace the active box list in `d` in place with `boxes`.
+"""
+function set_boxes!(d::DynamicRegionShape{FT}, boxes::AbstractVector{BoxShape{FT}}) where {FT}
+    copy!(d.boxes, boxes)
+    return d
+end
+
+function set_boxes!(d::DynamicRegionShape{FT}, boxes::AbstractVector) where {FT}
+    empty!(d.boxes)
+    for b in boxes
+        lo, hi = bounding_box(b)
+        push!(d.boxes, BoxShape(SVector{3, FT}(lo), SVector{3, FT}(hi)))
+    end
+    return d
+end
+
+@inline function signed_distance(d::DynamicRegionShape{FT}, x::Real, y::Real, z::Real) where {FT}
+    dmin = FT(Inf)
+    @inbounds for b in d.boxes
+        dmin = min(dmin, signed_distance(b, x, y, z))
+    end
+    return dmin
+end
+
+@inline function signed_distance(d::DynamicRegionShape{FT}, x::Real, y::Real, z::Real, ndim::Integer) where {FT}
+    dmin = FT(Inf)
+    @inbounds for b in d.boxes
+        dmin = min(dmin, signed_distance(b, x, y, z, ndim))
+    end
+    return dmin
+end
+
+@inline function contains_point(d::DynamicRegionShape{FT}, x::Real, y::Real, z::Real, ndim::Integer = 3)::Bool where {FT}
+    @inbounds for b in d.boxes
+        contains_point(b, x, y, z, ndim) && return true
+    end
+    return false
+end
+
+@inline function in_expanded_buffer(d::DynamicRegionShape{FT}, x::Real, y::Real, z::Real, buf::Real, ndim::Integer = 3)::Bool where {FT}
+    @inbounds for b in d.boxes
+        in_expanded_buffer(b, x, y, z, buf, ndim) && return true
+    end
+    return false
+end
+
+function bounding_box(d::DynamicRegionShape{FT}) where {FT}
+    isempty(d.boxes) && return (SVector{3, FT}(Inf, Inf, Inf), SVector{3, FT}(-Inf, -Inf, -Inf))
+    lo, hi = bounding_box(d.boxes[1])
+    @inbounds for i in 2:length(d.boxes)
+        b_lo, b_hi = bounding_box(d.boxes[i])
+        lo = min.(lo, b_lo)
+        hi = max.(hi, b_hi)
+    end
+    return (lo, hi)
+end
+
+@inline function surface_normal(d::DynamicRegionShape{FT}, x::Real, y::Real, z::Real, ndim::Integer = 3) where {FT}
+    isempty(d.boxes) && return SVector{3, FT}(one(FT), zero(FT), zero(FT))
+    best_i = 1
+    dmin = signed_distance(d.boxes[1], x, y, z, ndim)
+    @inbounds for i in 2:length(d.boxes)
+        di = signed_distance(d.boxes[i], x, y, z, ndim)
+        if di < dmin
+            dmin = di
+            best_i = i
+        end
+    end
+    return surface_normal(d.boxes[best_i], x, y, z, ndim)
+end

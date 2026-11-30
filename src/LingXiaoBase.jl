@@ -46,6 +46,7 @@ export Bit
 export signed_distance, contains_point, surface_normal, bounding_box, in_expanded_buffer, geo_shape
 export BoxShape, SphereShape, CylinderShape, EllipsoidShape, ShellShape
 export ParaboloidShape, CustomSDFShape, UnionShape, IntersectionShape, DifferenceShape, ComplementShape
+export AbstractRegionDetector, DynamicRegionShape, set_boxes!
 export NormalizedUnits, HermiteUnits, HybridUnits, MhdUnits, PlanetaryMhdUnits
 export PhysicalUnits, PICUnits, PlanetaryUnits
 export QUANTITY_KINDS, to_code, to_physical, code_speed_of_light, si2no_factors

@@ -795,4 +795,55 @@ _const_mortar_int(::Type{FT}) where {FT} = gll_mortar(4, FT)
             @test _alloc_spatial_w(b4, Val(nd), true) == 0
         end
     end
+
+    @testset "M2B: AbstractRegionDetector & DynamicRegionShape" begin
+        @test isabstracttype(AbstractRegionDetector)
+
+        dyn = DynamicRegionShape()
+        @test dyn isa AbstractGeoShape
+        @test dyn isa DynamicRegionShape{Float64}
+        @test isempty(dyn.boxes)
+        @test isinf(signed_distance(dyn, 0.0, 0.0, 0.0)) && signed_distance(dyn, 0.0, 0.0, 0.0) > 0
+        @test isinf(signed_distance(dyn, 0.0, 0.0, 0.0, 2))
+        @test !contains_point(dyn, 0.0, 0.0, 0.0)
+        @test !in_expanded_buffer(dyn, 0.0, 0.0, 0.0, 1.0)
+        lo_empty, hi_empty = bounding_box(dyn)
+        @test all(isinf.(lo_empty)) && all(lo_empty .> 0)
+        @test all(isinf.(hi_empty)) && all(hi_empty .< 0)
+
+        b1 = BoxShape((-1.0, -2.0, -3.0), (1.0, 2.0, 3.0))
+        set_boxes!(dyn, [b1])
+        @test length(dyn.boxes) == 1
+        @test signed_distance(dyn, 0.0, 0.0, 0.0) ≈ -1.0
+        @test signed_distance(dyn, 2.0, 0.0, 0.0) ≈ 1.0
+        @test contains_point(dyn, 0.5, 1.0, -2.0)
+        @test !contains_point(dyn, 1.5, 0.0, 0.0)
+        @test in_expanded_buffer(dyn, 1.5, 0.0, 0.0, 0.6)
+        @test !in_expanded_buffer(dyn, 1.5, 0.0, 0.0, 0.4)
+        lo1, hi1 = bounding_box(dyn)
+        @test lo1 == SVector(-1.0, -2.0, -3.0)
+        @test hi1 == SVector(1.0, 2.0, 3.0)
+
+        b2 = BoxShape((3.0, -1.0, -1.0), (5.0, 4.0, 2.0))
+        dyn2 = DynamicRegionShape([b1, b2])
+        @test signed_distance(dyn2, 4.0, 1.5, 0.5) < 0.0
+        @test signed_distance(dyn2, 2.0, 0.0, 0.0) ≈ 1.0
+        @test contains_point(dyn2, 4.0, 1.5, 0.5, 2)
+        @test in_expanded_buffer(dyn2, 2.0, 0.0, 0.0, 1.0, 2)
+        lo2, hi2 = bounding_box(dyn2)
+        @test lo2 == SVector(-1.0, -2.0, -3.0)
+        @test hi2 == SVector(5.0, 4.0, 3.0)
+        @test surface_normal(dyn2, 5.5, 1.5, 0.5) ≈ SVector(1.0, 0.0, 0.0)
+
+        # Update boxes in place to empty and verify no stale boxes remain
+        set_boxes!(dyn2, BoxShape{Float64}[])
+        @test isempty(dyn2.boxes)
+        @test isinf(signed_distance(dyn2, 4.0, 1.5, 0.5))
+
+        # Float32 dynamic shape
+        b32 = BoxShape((-1.0f0, -1.0f0, -1.0f0), (1.0f0, 1.0f0, 1.0f0))
+        dyn32 = DynamicRegionShape(; FT = Float32)
+        set_boxes!(dyn32, [b32])
+        @test signed_distance(dyn32, 0.0, 0.0, 0.0) isa Float32
+    end
 end
