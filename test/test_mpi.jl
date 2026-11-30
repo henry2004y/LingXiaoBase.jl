@@ -34,9 +34,10 @@ nr = comm_size(comm)
     @test sub_arr == Float64[nr * (nr + 1) ÷ 2, 99.0, 2.0 * nr]
 
     # Verify StaticArray reduction allocates no heap Vector (at most small Ref boxing if any)
+    _alloc_sv_reduce(v, c) = @allocated global_reduce(v, +, c)
     sv_test = SVector(1.0, Float64(rk))
-    global_reduce(sv_test, +, comm)
-    @test (@allocated global_reduce(sv_test, +, comm)) <= 32
+    _alloc_sv_reduce(sv_test, comm)
+    @test _alloc_sv_reduce(sv_test, comm) <= 32
 
     sub = comm_split(comm, rk % 2, rk)
     @test sub !== nothing

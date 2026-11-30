@@ -107,8 +107,8 @@ Base.@constprop :aggressive @inline function LingXiaoBase.to_code(::NormalizedUn
     _throw_norm_unitful_error(kind, x)
 end
 
-function LingXiaoBase.to_code(::NormalizedUnits, x::Unitful.Quantity, kind::Symbol)
-    throw(ArgumentError("Cannot convert Unitful.Quantity ($kind) with NormalizedUnits"))
+Base.@constprop :aggressive @inline function LingXiaoBase.to_code(nu::NormalizedUnits, x::Unitful.Quantity, kind::Symbol)::Float64
+    return LingXiaoBase.to_code(nu, kind, x)
 end
 
 Base.@constprop :aggressive @inline function LingXiaoBase.to_code(u::MhdUnits, val::Unitful.Quantity, kind::Symbol)::Float64

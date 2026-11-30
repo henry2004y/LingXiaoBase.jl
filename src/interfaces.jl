@@ -256,25 +256,28 @@ Return the unit/normalization system associated with `sim`.
 Return the `TimerOutput` profiler attached to `obj` or `sim`.
 """
 @inline timer(obj::AbstractTimedObject)::TimerOutput = obj.timer
+@inline timer(sim::AbstractPlasmaSimulation)::TimerOutput = sim.timer
 @inline timer(sim::AbstractCoupledSimulation)::TimerOutput = sim.timer
 
+const _TimedSimOrObj = Union{AbstractTimedObject, AbstractPlasmaSimulation, AbstractCoupledSimulation}
+
 """
-    reset_timer!(obj::AbstractTimedObject)
+    reset_timer!(obj)
 
 Reset all accumulated timings on `obj`'s `TimerOutput`.
 """
-function TimerOutputs.reset_timer!(obj::AbstractTimedObject)
+function TimerOutputs.reset_timer!(obj::_TimedSimOrObj)
     TimerOutputs.reset_timer!(timer(obj))
     return nothing
 end
 
 """
-    print_timer([io::IO = stdout], obj::AbstractTimedObject; allocations::Bool = true, sortby::Symbol = :time)
+    print_timer([io::IO = stdout], obj; allocations::Bool = true, sortby::Symbol = :time)
 
 Print the hierarchical `TimerOutputs` table for `obj`.
 """
 function TimerOutputs.print_timer(
-        io::IO, obj::AbstractTimedObject;
+        io::IO, obj::_TimedSimOrObj;
         allocations::Bool = true, sortby::Symbol = :time
     )
     TimerOutputs.print_timer(io, timer(obj); allocations = allocations, sortby = sortby)
@@ -282,4 +285,4 @@ function TimerOutputs.print_timer(
     return nothing
 end
 
-TimerOutputs.print_timer(obj::AbstractTimedObject; kwargs...) = TimerOutputs.print_timer(stdout, obj; kwargs...)
+TimerOutputs.print_timer(obj::_TimedSimOrObj; kwargs...) = TimerOutputs.print_timer(stdout, obj; kwargs...)

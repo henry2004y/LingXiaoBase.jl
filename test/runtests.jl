@@ -186,6 +186,8 @@ _const_mortar_int(::Type{FT}) where {FT} = gll_mortar(4, FT)
         @test bounding_box(par) === nothing
 
         par_cap = ParaboloidShape((0.0, 0.0, 0.0), (1.0, 0.0, 0.0), 1.0, 1.0, 4.0)
+        @test_throws ArgumentError ParaboloidShape((0.0, 0.0, 0.0), (1.0, 0.0, 0.0), 1.0, 0.0, 4.0)
+        @test_throws ArgumentError ParaboloidShape((0.0, 0.0, 0.0), (1.0, 0.0, 0.0), 1.0, 2.0, 4.0)
         @test contains_point(par_cap, 2.0, 0.5, 0.0, 3)
         @test !contains_point(par_cap, -0.5, 0.0, 0.0, 3)
         @test !contains_point(par_cap, 4.5, 0.0, 0.0, 3)
@@ -319,18 +321,21 @@ _const_mortar_int(::Type{FT}) where {FT} = gll_mortar(4, FT)
         nu = NormalizedUnits()
         @test to_code(nu, :number_density, 2.5) == 2.5
         @test to_code(nu, 2.5, :length) == 2.5
-        @test to_physical(nu, 2.5, :velocity) == 2.5
+        @test_throws ArgumentError to_code(nu, 2.5, :bogus_kind)
+        @test_throws ArgumentError to_physical(nu, 2.5, :velocity)
         @test_throws ArgumentError to_code(nu, :number_density, 5.0u"cm^-3")
         @test_throws ArgumentError to_code(nu, 1.0u"m", :length)
         @test_throws ArgumentError to_physical(nu, :length, 1.0)
 
         hu = HybridUnits(; B0 = 5.0e-9, n0 = 1.0e7)
+        @test code_speed_of_light(hu) ≈ 2.99792458e8 / hu.vA rtol = 1.0e-12
         @test to_normalized_B(5.0e-9, hu) ≈ 1.0
         @test to_si_B(1.0, hu) ≈ 5.0e-9
         @test to_code(hu, hu.di, :length) ≈ 1.0
         @test to_physical(hu, 1.0, :velocity) ≈ hu.vA
 
         pu_mhd = PlanetaryMhdUnits(; R_planet = 6371.0u"km", n_ref = 1.0u"cm^-3", U_ref = 100.0u"km/s")
+        @test code_speed_of_light(pu_mhd) ≈ pu_mhd.c_no
         @test to_code(pu_mhd, 6371.0u"km", :length) ≈ 1.0 rtol = 1.0e-12
         @test to_code(pu_mhd, 100.0u"km/s", :velocity) ≈ 1.0 rtol = 1.0e-12
         b_code = to_code(pu_mhd, 5.0u"nT", :magnetic)

@@ -554,6 +554,8 @@ function ParaboloidShape(
     )
     FT = _coord_float_type(nose, axis_to_tail, flare_y, flare_z, height)
     flare_y > 0 || throw(ArgumentError("flare_y must be positive, got $flare_y"))
+    flare_z > 0 || throw(ArgumentError("flare_z must be positive, got $flare_z"))
+    flare_y == flare_z || throw(ArgumentError("ParaboloidShape is axisymmetric; flare_y and flare_z must match (got $flare_y vs $flare_z)"))
     a_tail = SVector{3, FT}(FT(axis_to_tail[1]), FT(axis_to_tail[2]), FT(axis_to_tail[3]))
     n = norm(a_tail)
     n > zero(FT) || throw(ArgumentError("axis_to_tail must be non-zero"))

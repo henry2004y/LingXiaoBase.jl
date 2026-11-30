@@ -24,9 +24,9 @@ function comm_split(comm::MPI.Comm, color::Int, key::Int)
     return sub == MPI.COMM_NULL ? nothing : sub
 end
 
-global_reduce(value::Number, op, comm::MPI.Comm) = MPI.Allreduce(value, op, comm)
+global_reduce(value::Number, op::F, comm::MPI.Comm) where {F} = MPI.Allreduce(value, op, comm)
 
-function global_reduce(value::StaticArray{S, T}, op, comm::MPI.Comm) where {S, T <: Number}
+function global_reduce(value::StaticArray{S, T}, op::F, comm::MPI.Comm) where {S, T <: Number, F}
     ref = Ref(value)
     GC.@preserve ref begin
         ptr = Ptr{T}(Base.unsafe_convert(Ptr{typeof(value)}, ref))
@@ -35,16 +35,16 @@ function global_reduce(value::StaticArray{S, T}, op, comm::MPI.Comm) where {S, T
     return ref[]
 end
 
-function global_reduce(value::AbstractArray{T}, op, comm::MPI.Comm) where {T <: Number}
+function global_reduce(value::AbstractArray{T}, op::F, comm::MPI.Comm) where {T <: Number, F}
     out = collect(value)
     MPI.Allreduce!(out, op, comm)
     return out
 end
 
-global_reduce(value::AbstractArray, op, comm::MPI.Comm) =
+global_reduce(value::AbstractArray, op::F, comm::MPI.Comm) where {F} =
     map(v -> global_reduce(v, op, comm), value)
 
-function global_reduce!(buf::AbstractArray{T}, op, comm::MPI.Comm) where {T <: Number}
+function global_reduce!(buf::AbstractArray{T}, op::F, comm::MPI.Comm) where {T <: Number, F}
     if _is_contiguous_dense(buf)
         MPI.Allreduce!(buf, op, comm)
         return buf

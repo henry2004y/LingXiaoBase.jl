@@ -295,6 +295,8 @@ PlanetaryUnits(R_planet; c = nothing, scaling::Real = 1.0) =
     PhysicalUnits(; L = R_planet, c = c, scaling = scaling)
 
 code_speed_of_light(::AbstractPlasmaUnits) = 1.0
+code_speed_of_light(u::MhdUnits) = u.c_no
+code_speed_of_light(u::HybridUnits{T}) where {T} = T(_C_SI / Float64(u.vA))
 
 # ------------------------------------------------------------------------------
 # Quantity kinds & conversion scales
@@ -453,7 +455,7 @@ Base.@constprop :aggressive @inline function to_code(::NormalizedUnits, kind::Sy
     return Float64(x)
 end
 
-Base.@constprop :aggressive @inline to_code(::NormalizedUnits, val::Real, ::Symbol)::Float64 = Float64(val)
+Base.@constprop :aggressive @inline to_code(nu::NormalizedUnits, val::Real, kind::Symbol)::Float64 = to_code(nu, kind, val)
 Base.@constprop :aggressive @inline to_code(u::MhdUnits, val::Real, kind::Symbol)::Float64 = Float64(val) / _unit_scale(u, kind)
 Base.@constprop :aggressive @inline to_code(u::MhdUnits, kind::Symbol, val::Real)::Float64 = Float64(val) / _unit_scale(u, kind)
 Base.@constprop :aggressive @inline to_code(u::HybridUnits{T}, val::Real, kind::Symbol) where {T} = T(val) / _unit_scale(u, kind)
@@ -480,7 +482,7 @@ Base.@constprop :aggressive @inline to_physical(us::PhysicalUnits, kind::Symbol,
 @inline to_physical(::NormalizedUnits, kind::Symbol, x::Real) = _throw_norm_to_physical_error(kind)
 @inline to_physical(::NormalizedUnits, kind::Symbol, x::Real, unit) = _throw_norm_to_physical_error(kind)
 
-Base.@constprop :aggressive @inline to_physical(::NormalizedUnits, val::Real, ::Symbol)::Float64 = Float64(val)
+@inline to_physical(nu::NormalizedUnits, val::Real, kind::Symbol) = to_physical(nu, kind, val)
 Base.@constprop :aggressive @inline to_physical(u::MhdUnits, val::Real, kind::Symbol)::Float64 = Float64(val) * _unit_scale(u, kind)
 Base.@constprop :aggressive @inline to_physical(u::MhdUnits, kind::Symbol, val::Real)::Float64 = Float64(val) * _unit_scale(u, kind)
 Base.@constprop :aggressive @inline to_physical(u::HybridUnits{T}, val::Real, kind::Symbol) where {T} = T(val) * _unit_scale(u, kind)
