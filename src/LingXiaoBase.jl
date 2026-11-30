@@ -14,9 +14,9 @@ module LingXiaoBase
 using CommonSolve: CommonSolve, init, solve, solve!, step!
 using FastBroadcast: FastBroadcast
 using LinearAlgebra: dot, norm
-using MagnetostaticsCore: AbstractMagneticField, CompositeField, CurrentLoopAnalytic, Dipole,
-    LineDipole2D, NullField, ScaledField, SphericalHarmonicField, SphericalHarmonicWorkspace,
-    ToroidalField, TransformedField, UniformField, WireSegment, evaluate!
+using MagnetostaticsCore: MagnetostaticsCore, AbstractMagneticField, CompositeField,
+    CurrentLoopAnalytic, Dipole, NullField, ScaledField, SphericalHarmonicField,
+    SphericalHarmonicWorkspace, TransformedField, UniformField, evaluate!
 using MuladdMacro: MuladdMacro
 using Polyester: Polyester
 using PrecompileTools: @compile_workload, @setup_workload
@@ -53,9 +53,9 @@ export AbstractRegionDetector, DynamicRegionShape, set_boxes!
 export NormalizedUnits, HermiteUnits, HybridUnits, MhdUnits, PlanetaryMhdUnits
 export PhysicalUnits, PICUnits, PlanetaryUnits
 export QUANTITY_KINDS, unit_scale, convert_units, IonSpecies, to_code, to_physical, code_speed_of_light, si2no_factors
-export AbstractMagneticField, NullField, UniformField, Dipole, LineDipole2D,
-    SphericalHarmonicField, SphericalHarmonicWorkspace, WireSegment, CurrentLoopAnalytic,
-    ToroidalField, CompositeField, ScaledField, TransformedField, evaluate!
+export AbstractMagneticField, NullField, UniformField, Dipole,
+    SphericalHarmonicField, SphericalHarmonicWorkspace, CurrentLoopAnalytic,
+    CompositeField, ScaledField, TransformedField, evaluate!
 export to_normalized_velocity, to_si_velocity, to_normalized_length, to_si_length
 export to_normalized_time, to_si_time, to_normalized_B, to_si_B
 export to_normalized_E, to_si_E, to_normalized_density, to_si_density

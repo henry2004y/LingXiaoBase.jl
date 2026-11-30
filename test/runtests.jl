@@ -851,7 +851,7 @@ _const_mortar_int(::Type{FT}) where {FT} = gll_mortar(4, FT)
         d = Dipole(SVector(0.0, 0.0, -1.0); k = 1.0)
         @test d isa AbstractMagneticField
         @test d(1.0, 0.0, 0.0) ≈ SVector(0.0, 0.0, 1.0)
-        ld = LineDipole2D(SVector(0.0, -1.0); k = 1.0)
+        ld = LingXiaoBase.MagnetostaticsCore.LineDipole2D(SVector(0.0, -1.0); k = 1.0)
         @test ld isa AbstractMagneticField
         @test ld(1.0, 0.0, 0.0) ≈ SVector(0.0, 1.0, 0.0)
         cf = CompositeField((UniformField(SVector(1.0, 0.0, 0.0)), NullField()))
