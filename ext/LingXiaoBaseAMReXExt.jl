@@ -275,7 +275,7 @@ function update_cell_status!(
         body_shape::Union{Nothing, AbstractGeoShape} = nothing,
         mark_edges_and_new::Bool = false,
     )
-    if AMReX.is_device_accessible(cs)
+    if !AMReX.is_host_accessible(cs)
         host_cs = AMReX.pinned_imultifab(cs)
         update_cell_status!(
             host_cs, geom, is_periodic;
@@ -413,7 +413,7 @@ function update_node_status!(
         body_radius::Real = 0.0,
         body_shape::Union{Nothing, AbstractGeoShape} = nothing,
     )
-    if AMReX.is_device_accessible(ns)
+    if !AMReX.is_host_accessible(ns)
         host_ns = AMReX.pinned_imultifab(ns)
         update_node_status!(
             host_ns, geom, is_periodic;
@@ -492,7 +492,7 @@ function _mark_refined_level!(
         cs::AMReX.JliMultiFab, fba, geom::AMReX.JlGeometry,
         rrx::Int, rry::Int, rrz::Int, fake_2d::Bool, mark_neighbours::Bool,
     )
-    if AMReX.is_device_accessible(cs)
+    if !AMReX.is_host_accessible(cs)
         host_cs = AMReX.pinned_imultifab(cs)
         AMReX.copy_mf_to_host!(host_cs, cs; nghost = -1)
         _mark_refined_level!(host_cs, fba, geom, rrx, rry, rrz, fake_2d, mark_neighbours)
@@ -636,7 +636,7 @@ function mark_region_bits!(
         active_bit::Integer = Bit.iPicActive_,
         buffer_bit::Integer = Bit.iPicBuffer_,
     )
-    if AMReX.is_device_accessible(cs)
+    if !AMReX.is_host_accessible(cs)
         host_cs = AMReX.pinned_imultifab(cs)
         AMReX.copy_mf_to_host!(host_cs, cs; nghost = -1)
         mark_region_bits!(
@@ -713,8 +713,8 @@ function sync_region_bits!(
         geom::AMReX.JlGeometry;
         mask::Int32 = (Int32(1) << Bit.iPicActive_) | (Int32(1) << Bit.iPicBuffer_),
     )
-    dst_dev = AMReX.is_device_accessible(dst)
-    src_dev = AMReX.is_device_accessible(src)
+    dst_dev = !AMReX.is_host_accessible(dst)
+    src_dev = !AMReX.is_host_accessible(src)
     if dst_dev || src_dev
         host_dst = dst_dev ? AMReX.pinned_imultifab(dst) : dst
         dst_dev && AMReX.copy_mf_to_host!(host_dst, dst; nghost = -1)
