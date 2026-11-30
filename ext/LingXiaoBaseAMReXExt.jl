@@ -275,6 +275,17 @@ function update_cell_status!(
         body_shape::Union{Nothing, AbstractGeoShape} = nothing,
         mark_edges_and_new::Bool = false,
     )
+    if AMReX.is_device_accessible(cs)
+        host_cs = AMReX.pinned_imultifab(cs)
+        update_cell_status!(
+            host_cs, geom, is_periodic;
+            is_fake_2d = is_fake_2d, use_body = use_body,
+            body_center = body_center, body_radius = body_radius,
+            body_shape = body_shape, mark_edges_and_new = mark_edges_and_new,
+        )
+        AMReX.copy_mf_to_device!(cs, host_cs; nghost = -1)
+        return cs
+    end
     dom = AMReX.domain(geom)
     rx_dom, ry_dom, rz_dom = AMReX.bounds(dom)
     dlo = (first(rx_dom), first(ry_dom), first(rz_dom))
@@ -402,6 +413,17 @@ function update_node_status!(
         body_radius::Real = 0.0,
         body_shape::Union{Nothing, AbstractGeoShape} = nothing,
     )
+    if AMReX.is_device_accessible(ns)
+        host_ns = AMReX.pinned_imultifab(ns)
+        update_node_status!(
+            host_ns, geom, is_periodic;
+            is_fake_2d = is_fake_2d, use_body = use_body,
+            body_center = body_center, body_radius = body_radius,
+            body_shape = body_shape,
+        )
+        AMReX.copy_mf_to_device!(ns, host_ns; nghost = -1)
+        return ns
+    end
     dom = AMReX.domain(geom)
     rx_dom, ry_dom, rz_dom = AMReX.bounds(dom)
     dlo = (first(rx_dom), first(ry_dom), first(rz_dom))
@@ -466,6 +488,34 @@ function _mark_refined_nbrs_fab!(arr, rx, ry, rz, k_off::Int)
     return nothing
 end
 
+function _mark_refined_level!(
+        cs::AMReX.JliMultiFab, fba, geom::AMReX.JlGeometry,
+        rrx::Int, rry::Int, rrz::Int, fake_2d::Bool, mark_neighbours::Bool,
+    )
+    if AMReX.is_device_accessible(cs)
+        host_cs = AMReX.pinned_imultifab(cs)
+        AMReX.copy_mf_to_host!(host_cs, cs; nghost = -1)
+        _mark_refined_level!(host_cs, fba, geom, rrx, rry, rrz, fake_2d, mark_neighbours)
+        AMReX.copy_mf_to_device!(cs, host_cs; nghost = -1)
+        return nothing
+    end
+    AMReX.each_fab(cs) do _, vbx, arr
+        rx, ry, rz = AMReX.bounds(vbx)
+        _mark_refined_fab!(arr, rx, ry, rz, fba, rrx, rry, rrz, fake_2d)
+    end
+    AMReX.fill_boundary!(cs, geom)
+
+    if mark_neighbours
+        k_off = fake_2d ? 0 : 1
+        AMReX.each_fab(cs) do _, vbx, arr
+            rx, ry, rz = AMReX.bounds(vbx)
+            _mark_refined_nbrs_fab!(arr, rx, ry, rz, k_off)
+        end
+        AMReX.fill_boundary!(cs, geom)
+    end
+    return nothing
+end
+
 function mark_refined_cells!(
         cell_status::AbstractVector{<:AMReX.JliMultiFab},
         g::AbstractAMReXGrid;
@@ -478,21 +528,8 @@ function mark_refined_cells!(
         fba = AMReX.box_array(g, lev + 1)
         rr = AMReX.ref_ratio_tuple(g, lev)
         rrx, rry, rrz = Int(rr[1]), Int(rr[2]), Int(rr[3])
-        AMReX.each_fab(cs) do _, vbx, arr
-            rx, ry, rz = AMReX.bounds(vbx)
-            _mark_refined_fab!(arr, rx, ry, rz, fba, rrx, rry, rrz, fake_2d)
-        end
         geom = AMReX.geometry(g, lev)
-        AMReX.fill_boundary!(cs, geom)
-
-        if mark_neighbours
-            k_off = fake_2d ? 0 : 1
-            AMReX.each_fab(cs) do _, vbx, arr
-                rx, ry, rz = AMReX.bounds(vbx)
-                _mark_refined_nbrs_fab!(arr, rx, ry, rz, k_off)
-            end
-            AMReX.fill_boundary!(cs, geom)
-        end
+        _mark_refined_level!(cs, fba, geom, rrx, rry, rrz, fake_2d, mark_neighbours)
     end
     return nothing
 end
@@ -599,6 +636,17 @@ function mark_region_bits!(
         active_bit::Integer = Bit.iPicActive_,
         buffer_bit::Integer = Bit.iPicBuffer_,
     )
+    if AMReX.is_device_accessible(cs)
+        host_cs = AMReX.pinned_imultifab(cs)
+        AMReX.copy_mf_to_host!(host_cs, cs; nghost = -1)
+        mark_region_bits!(
+            host_cs, geom, shapes;
+            buffer_width = buffer_width, ndim = ndim,
+            active_bit = active_bit, buffer_bit = buffer_bit,
+        )
+        AMReX.copy_mf_to_device!(cs, host_cs; nghost = -1)
+        return cs
+    end
     plo = AMReX.prob_lo_tuple(geom)
     dx = AMReX.cell_sizes(geom)
     nd = Int(ndim)
@@ -665,6 +713,17 @@ function sync_region_bits!(
         geom::AMReX.JlGeometry;
         mask::Int32 = (Int32(1) << Bit.iPicActive_) | (Int32(1) << Bit.iPicBuffer_),
     )
+    dst_dev = AMReX.is_device_accessible(dst)
+    src_dev = AMReX.is_device_accessible(src)
+    if dst_dev || src_dev
+        host_dst = dst_dev ? AMReX.pinned_imultifab(dst) : dst
+        dst_dev && AMReX.copy_mf_to_host!(host_dst, dst; nghost = -1)
+        host_src = src_dev ? AMReX.pinned_imultifab(src) : src
+        src_dev && AMReX.copy_mf_to_host!(host_src, src; nghost = -1)
+        sync_region_bits!(host_dst, host_src, geom; mask = mask)
+        dst_dev && AMReX.copy_mf_to_device!(dst, host_dst; nghost = -1)
+        return dst
+    end
     keep = ~mask
     AMReX.each_fab(dst) do mfi, vbx, dst_arr
         src_arr = AMReX.iarray4(src, mfi)
