@@ -367,7 +367,16 @@ Base.@constprop :aggressive @inline function _unit_scale(u::MhdUnits, kind::Symb
     k === :magnetic_field && return u.B0
     k === :electric_field && return u.E0
     k === :current_density && return u.J0
+    k === :temperature && return (_MP_SI * u.U0^2) / _KB_SI
+    k === :energy && return _MP_SI * u.U0^2
     k === :frequency && return inv(u.T0)
+    k === :rate_coefficient && return inv(u.n0 * u.T0)
+    k === :cross_section && return inv(u.n0 * u.L0)
+    k === :source_rate && return u.n0 / u.T0
+    k === :mass && return _MP_SI
+    k === :charge && return _E_SI
+    k === :resistivity && return u.E0 / u.J0
+    k === :hyper_resistivity && return (u.E0 * u.L0^2) / u.J0
     k === :dimensionless && return 1.0
     _throw_unknown_kind_for("MhdUnits", kind)
 end
@@ -384,8 +393,15 @@ Base.@constprop :aggressive @inline function _unit_scale(u::HybridUnits, kind::S
     k === :electric_field && return u.E0
     k === :current_density && return u.J0
     k === :pressure && return u.P0
+    k === :temperature && return (u.m_i * u.vA^2) / _KB_SI
+    k === :energy && return u.m_i * u.vA^2
+    k === :rate_coefficient && return u.Omega_ci / u.n0
+    k === :cross_section && return inv(u.n0 * u.di)
+    k === :source_rate && return u.n0 * u.Omega_ci
     k === :mass && return u.m_i
     k === :charge && return u.q_i
+    k === :resistivity && return u.E0 / u.J0
+    k === :hyper_resistivity && return (u.E0 * u.di^2) / u.J0
     k === :dimensionless && return one(u.B0)
     _throw_unknown_kind_for("HybridUnits", kind)
 end
@@ -402,10 +418,73 @@ Base.@constprop :aggressive @inline function _unit_scale(u::HermiteUnits, kind::
     k === :magnetic_field && return u.B0
     k === :electric_field && return u.E0
     k === :current_density && return u.J0
+    k === :temperature && return (u.m_e * u.U0^2) / _KB_SI
+    k === :energy && return u.m_e * u.U0^2
+    k === :rate_coefficient && return inv(u.n0 * u.T0)
+    k === :cross_section && return inv(u.n0 * u.L0)
+    k === :source_rate && return u.n0 / u.T0
     k === :mass && return u.m_e
     k === :charge && return u.q_e
+    k === :resistivity && return u.E0 / u.J0
+    k === :hyper_resistivity && return (u.E0 * u.L0^2) / u.J0
     k === :dimensionless && return 1.0
     _throw_unknown_kind_for("HermiteUnits", kind)
+end
+
+"""
+    unit_scale(u::AbstractPlasmaUnits, kind::Symbol) -> Float64
+
+Return the physical SI scale corresponding to one code unit of quantity `kind` under `u`.
+Throws `ArgumentError` for [`NormalizedUnits`](@ref).
+"""
+Base.@constprop :aggressive @inline function unit_scale(u::PhysicalUnits, kind::Symbol)::Float64
+    return inv(_si2no(u, kind))
+end
+
+Base.@constprop :aggressive @inline function unit_scale(u::Union{MhdUnits, HybridUnits, HermiteUnits}, kind::Symbol)::Float64
+    return Float64(_unit_scale(u, kind))
+end
+
+@inline function unit_scale(::NormalizedUnits, kind::Symbol)::Float64
+    throw(ArgumentError("NormalizedUnits has no physical scale for :$kind"))
+end
+
+"""
+    convert_units(val::Real, from::AbstractPlasmaUnits, to::AbstractPlasmaUnits, kind::Symbol) -> Float64
+
+Convert scalar `val` of quantity `kind` from unit system `from` directly into unit system `to`.
+"""
+@inline function convert_units(
+        val::Real,
+        from::AbstractPlasmaUnits,
+        to::AbstractPlasmaUnits,
+        kind::Symbol,
+    )::Float64
+    from === to && return Float64(val)
+    return Float64(val) * (unit_scale(from, kind) / unit_scale(to, kind))
+end
+
+"""
+    IonSpecies{FT<:AbstractFloat} <: AbstractPlasmaSpecies
+
+Minimal species metadata shared across solvers (`name`, `mass`, `charge`, and
+`density_fraction`).
+"""
+struct IonSpecies{FT <: AbstractFloat} <: AbstractPlasmaSpecies
+    name::String
+    mass::FT
+    charge::FT
+    density_fraction::FT
+end
+
+function IonSpecies(;
+        name::AbstractString = "H+",
+        mass::Real = 1.0,
+        charge::Real = 1.0,
+        density_fraction::Real = 1.0,
+    )
+    FT = promote_type(typeof(float(mass)), typeof(float(charge)), typeof(float(density_fraction)))
+    return IonSpecies{FT}(String(name), FT(mass), FT(charge), FT(density_fraction))
 end
 
 function si2no_factors(us::PhysicalUnits)

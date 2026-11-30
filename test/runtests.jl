@@ -846,4 +846,33 @@ _const_mortar_int(::Type{FT}) where {FT} = gll_mortar(4, FT)
         set_boxes!(dyn32, [b32])
         @test signed_distance(dyn32, 0.0, 0.0, 0.0) isa Float32
     end
+
+    @testset "M3A: MagnetostaticsCore, Units Conversion & IonSpecies" begin
+        d = Dipole(SVector(0.0, 0.0, -1.0); k = 1.0)
+        @test d isa AbstractMagneticField
+        @test d(1.0, 0.0, 0.0) ≈ SVector(0.0, 0.0, 1.0)
+        ld = LineDipole2D(SVector(0.0, -1.0); k = 1.0)
+        @test ld isa AbstractMagneticField
+        @test ld(1.0, 0.0, 0.0) ≈ SVector(0.0, 1.0, 0.0)
+        cf = CompositeField((UniformField(SVector(1.0, 0.0, 0.0)), NullField()))
+        @test cf(0.0, 0.0, 0.0) ≈ SVector(1.0, 0.0, 0.0)
+
+        mhd_u = PlanetaryMhdUnits()
+        hyb_u = HybridUnits()
+        pic_u = PlanetaryUnits(6371.0u"km"; c = 1.0e4u"km/s")
+        for kind in (:length, :velocity, :time, :magnetic_field, :electric_field, :pressure, :temperature, :resistivity)
+            @test kind in QUANTITY_KINDS
+            v_hyb = convert_units(2.5, mhd_u, hyb_u, kind)
+            v_pic = convert_units(v_hyb, hyb_u, pic_u, kind)
+            v_back = convert_units(v_pic, pic_u, mhd_u, kind)
+            @test v_back ≈ 2.5 rtol = 1.0e-12
+            @test unit_scale(mhd_u, kind) > 0.0
+        end
+        @test convert_units(3.0, NormalizedUnits(), NormalizedUnits(), :length) == 3.0
+        @test_throws ArgumentError convert_units(1.0, NormalizedUnits(), mhd_u, :length)
+
+        sp = IonSpecies(; name = "O+", mass = 16.0, charge = 1.0, density_fraction = 0.2)
+        @test sp isa AbstractPlasmaSpecies
+        @test sp.name == "O+" && sp.mass == 16.0 && sp.charge == 1.0 && sp.density_fraction == 0.2
+    end
 end
