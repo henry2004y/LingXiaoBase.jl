@@ -1,7 +1,7 @@
 module LingXiaoBaseAMReXExt
 
 using AMReX: AMReX
-using LingXiaoBase: AbstractAMReXGrid, AbstractGeoShape, Bit, amr_core, bounding_box,
+using LingXiaoBase: LingXiaoBase, AbstractAMReXGrid, AbstractGeoShape, Bit, amr_core, bounding_box,
     contains_point, in_expanded_buffer, is_fake_1d, is_fake_2d, ndim_spatial
 using StaticArrays: SVector
 import LingXiaoBase: cell_volume, inv_cell_volume, mark_refined_cells!, mark_region_bits!,
@@ -744,6 +744,13 @@ function sync_region_bits!(
         sync_region_bits!(dst_levels[lev + 1], src_levels[lev + 1], AMReX.geometry(g, lev); mask = mask)
     end
     return dst_levels
+end
+
+function __init__()
+    LingXiaoBase._AMREX_GPU_DEVICE_FN[] = () -> (
+        AMReX.amrex_initialized() && AMReX.is_gpu_build() ? Int(AMReX.amrex_gpu_device_id()) : -1
+    )
+    return nothing
 end
 
 end # module LingXiaoBaseAMReXExt

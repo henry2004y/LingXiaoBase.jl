@@ -58,6 +58,9 @@ device_kind(::CUDABackend) =
 function __init__()
     LingXiaoBase._CUDA_BACKEND_FN[] = CUDA.CUDABackend
     LingXiaoBase._CUDA_SYNC_FN[] = CUDA.synchronize
+    LingXiaoBase._CUDA_NDEVICES_FN[] = () -> (CUDA.functional() ? Int(CUDA.ndevices()) : 0)
+    LingXiaoBase._CUDA_SET_DEVICE_FN[] = (id::Int) -> (CUDA.device!(id); Int(CUDA.deviceid(CUDA.device())))
+    LingXiaoBase._CUDA_GET_DEVICE_FN[] = () -> (CUDA.functional() ? Int(CUDA.deviceid(CUDA.device())) : -1)
     return nothing
 end
 

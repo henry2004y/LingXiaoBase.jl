@@ -14,6 +14,8 @@ import LingXiaoBase:
     comm_split,
     global_reduce,
     global_reduce!,
+    local_comm_rank,
+    local_comm_size,
     mpi_barrier,
     mpi_has_cuda,
     mpi_p2p_exchange!,
@@ -27,11 +29,40 @@ import LingXiaoBase:
     _validate_gpu_aware_arg(gpu_aware)
     _is_cuda_array(buf) || return false
     _is_device_contiguous(buf) || return false
-    return gpu_aware === true || (gpu_aware === :auto && mpi_has_cuda(comm))
+    if gpu_aware === true
+        mpi_has_cuda(comm) || throw(
+            ArgumentError(
+                "gpu_aware=true requested for a CUDA array, but mpi_has_cuda(comm) is false " *
+                    "(set JULIA_MPI_HAS_CUDA=true if your MPI supports CUDA buffers, or use gpu_aware=:auto / false).",
+            ),
+        )
+        return true
+    elseif gpu_aware === :auto
+        return mpi_has_cuda(comm)
+    end
+    return false
 end
 
 comm_rank(comm::MPI.Comm) = Int(MPI.Comm_rank(comm))
 comm_size(comm::MPI.Comm) = Int(MPI.Comm_size(comm))
+
+function local_comm_rank(comm::MPI.Comm)::Int
+    shm = MPI.Comm_split_type(comm, MPI.COMM_TYPE_SHARED, Cint(comm_rank(comm)))
+    try
+        return Int(MPI.Comm_rank(shm))
+    finally
+        MPI.free(shm)
+    end
+end
+
+function local_comm_size(comm::MPI.Comm)::Int
+    shm = MPI.Comm_split_type(comm, MPI.COMM_TYPE_SHARED, Cint(comm_rank(comm)))
+    try
+        return Int(MPI.Comm_size(shm))
+    finally
+        MPI.free(shm)
+    end
+end
 mpi_barrier(comm::MPI.Comm) = (MPI.Barrier(comm); nothing)
 mpi_has_cuda(::MPI.Comm) = MPI.has_cuda()
 

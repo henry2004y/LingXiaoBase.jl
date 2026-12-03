@@ -492,6 +492,12 @@ KernelAbstractions.get_backend(::_MockDeviceDenseVector) = CPU()
         @test (@allocated _cpd_3d(6, (12, 12, 6))) == 0
         @test comm_rank(nothing) == 0
         @test comm_size(nothing) == 1
+        @test local_comm_rank(nothing) == 0
+        @test local_comm_size(nothing) == 1
+        @test bind_local_gpu!() == -1
+        @test [LingXiaoBase._select_local_gpu_id(r, 1) for r in 0:3] == [0, 0, 0, 0]
+        @test [LingXiaoBase._select_local_gpu_id(r, 4) for r in 0:7] == [0, 1, 2, 3, 0, 1, 2, 3]
+        @test_throws ArgumentError LingXiaoBase._select_local_gpu_id(0, 0)
         @test mpi_has_cuda(nothing) == false
         @test mpi_barrier(nothing) === nothing
         @test global_reduce(7.0, nothing) == 7.0
@@ -502,6 +508,11 @@ KernelAbstractions.get_backend(::_MockDeviceDenseVector) = CPU()
         @test global_reduce!(v_noop, nothing) === v_noop
 
         comms = make_simulated_comms(4)
+        for (i, c) in enumerate(comms)
+            @test local_comm_rank(c) == i - 1
+            @test local_comm_size(c) == 4
+            @test bind_local_gpu!(c) == -1
+        end
         results = run_simulated_ranks(comms) do comm
             rk = comm_rank(comm)
             nr = comm_size(comm)

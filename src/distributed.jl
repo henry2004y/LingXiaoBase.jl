@@ -104,6 +104,22 @@ Total rank count within `comm` (`1` when `comm === nothing`).
 comm_size(::Nothing) = 1
 
 """
+    local_comm_rank(comm) -> Int
+
+Zero-based node-local rank index within `comm` (computed via `MPI.COMM_TYPE_SHARED` under
+`LingXiaoBaseMPIExt`; `0` when `comm === nothing`).
+"""
+local_comm_rank(::Nothing) = 0
+
+"""
+    local_comm_size(comm) -> Int
+
+Number of ranks on the local shared-memory node within `comm` (computed via
+`MPI.COMM_TYPE_SHARED` under `LingXiaoBaseMPIExt`; `1` when `comm === nothing`).
+"""
+local_comm_size(::Nothing) = 1
+
+"""
     mpi_has_cuda(comm) -> Bool
 
 Return `true` when `comm` is backed by a CUDA-aware MPI library (`MPI.has_cuda()` under
@@ -250,6 +266,8 @@ end
 
 @inline comm_rank(comm::SimulatedMPIComm) = comm.rank
 @inline comm_size(comm::SimulatedMPIComm) = comm.size
+@inline local_comm_rank(comm::SimulatedMPIComm) = comm.rank
+@inline local_comm_size(comm::SimulatedMPIComm) = comm.size
 
 function mpi_barrier(comm::SimulatedMPIComm)
     comm.size == 1 && return nothing

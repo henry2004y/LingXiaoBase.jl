@@ -30,6 +30,10 @@ nr = comm_size(comm)
 
 @testset "LingXiaoBaseMPIExt (rank $rk/$nr)" begin
     @test nr >= 1
+    lr = local_comm_rank(comm)
+    ls = local_comm_size(comm)
+    @test 0 <= lr < ls <= nr
+    @test bind_local_gpu!(comm) == -1
     @test mpi_barrier(comm) === nothing
     @test global_reduce(Float64(rk + 1), +, comm) == Float64(nr * (nr + 1) ÷ 2)
     @test global_reduce(ComplexF64(rk + 1, 1.0), +, comm) ==
