@@ -21,6 +21,7 @@ using MuladdMacro: MuladdMacro
 using Polyester: Polyester
 using PrecompileTools: @compile_workload, @setup_workload
 using StaticArrays: MMatrix, MVector, SMatrix, SVector, StaticArray, StaticVector
+using TOML: TOML
 using TimerOutputs: TimerOutputs, TimerOutput, @timeit, print_timer, reset_timer!
 
 include("interfaces.jl")
@@ -32,6 +33,8 @@ include("execution.jl")
 include("backends.jl")
 include("distributed.jl")
 include("basis.jl")
+include("benchmarks.jl")
+include("benchmark_io.jl")
 
 export init, solve, solve!, step!
 export AbstractPlasmaProblem, AbstractPlasmaSimulation, AbstractCoupledSimulation,
@@ -71,6 +74,18 @@ export compute_process_dims, comm_rank, comm_size, local_comm_rank, local_comm_s
 export GLLBasis, GLLBasis4, GLLMortar
 export gll_basis, gll_basis4, gll_basis_nodes, gll_basis_degree, gll_mortar, gll_nodes_weights
 export node_index_1d, node_index_2d, node_index_3d, cell_node_coord, spatial_node_weights
+export AbstractModelTier, IdealMHDTier, HallMHDTier, AnisoMHDTier,
+    MultiFluid5MTier, MultiFluid6MTier, MultiFluid10MTier,
+    HybridKineticTier, FullKineticTier, CoupledTier
+export ModelCapabilities, model_capabilities, tier_from_symbol, tier_symbol
+export AbstractBenchmarkSpec, CircularAlfvenSpec, WhistlerWaveSpec, IawLandauSpec,
+    PcaiSpec, BrioWuShockSpec, GemReconnectionSpec, ScaledMagnetosphere2DSpec,
+    OrszagTang2DSpec, LandauDamping1DSpec, TwoStream1DSpec, LunarWake2DSpec
+export spec_case_id, benchmark_spec, spec_to_dict, spec_from_dict
+export solver_scales, thermal_speed_code
+export shielded_line_dipole_delta_B, magnetosphere_sw_taper, harris_sheet_equilibrium,
+    orszag_tang_ic, lunar_wake_ic
+export BenchmarkResult, write_benchmark_result, read_benchmark_result, import_legacy_magnetosphere_snapshot
 
 @setup_workload begin
     @compile_workload begin

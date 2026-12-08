@@ -938,4 +938,6 @@ KernelAbstractions.get_backend(::_MockDeviceDenseVector) = CPU()
         @test sp isa AbstractPlasmaSpecies
         @test sp.name == "O+" && sp.mass == 16.0 && sp.charge == 1.0 && sp.density_fraction == 0.2
     end
+
+    include("test_benchmarks.jl")
 end
